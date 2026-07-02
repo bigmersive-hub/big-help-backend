@@ -1,0 +1,201 @@
+const fs = require('fs');
+const path = require('path');
+const pino = require('pino');
+const qrcode = require('qrcode');
+const {
+  default: makeWASocket,
+  useMultiFileAuthState,
+  DisconnectReason,
+} = require('@whiskeysockets/baileys');
+const db = require('../models/db');
+
+const SESSIONS_DIR = path.join(__dirname, '..', '..', 'sessions');
+
+if (!fs.existsSync(SESSIONS_DIR)) {
+  fs.mkdirSync(SESSIONS_DIR, { recursive: true });
+}
+
+const sessions = new Map();
+const qrCodes = new Map();
+
+function getStatus(shopDomain) {
+  const sock = sessions.get(shopDomain);
+  if (!sock) {
+    return { connected: false, phone: null };
+  }
+  const phone = sock.user && sock.user.id ? sock.user.id.split(':')[0] : null;
+  return { connected: true, phone };
+}
+
+async function startSession(shopDomain, onMessage) {
+  try {
+    const sessionPath = path.join(SESSIONS_DIR, shopDomain);
+    if (!fs.existsSync(sessionPath)) {
+      fs.mkdirSync(sessionPath, { recursive: true });
+    }
+
+    const { state, saveCreds } = await useMultiFileAuthState(sessionPath);
+
+    const sock = makeWASocket({
+      auth: state,
+      printQRInTerminal: false,
+      logger: pino({ level: 'silent' }),
+    });
+
+    sock.ev.on('connection.update', async (update) => {
+      try {
+        const { connection, lastDisconnect, qr } = update;
+
+        if (qr) {
+          const dataUrl = await qrcode.toDataURL(qr);
+          qrCodes.set(shopDomain, dataUrl);
+        }
+
+        if (connection === 'open') {
+          sessions.set(shopDomain, sock);
+          qrCodes.delete(shopDomain);
+          try {
+            await db.query(
+              `UPDATE merchant_settings SET whatsapp_connected = true, updated_at = NOW() WHERE shop_domain = $1`,
+              [shopDomain]
+            );
+          } catch (err) {
+            console.error('Failed to update whatsapp_connected:', err);
+          }
+        }
+
+        if (connection === 'close') {
+          sessions.delete(shopDomain);
+          const statusCode =
+            lastDisconnect &&
+            lastDisconnect.error &&
+            lastDisconnect.error.output &&
+            lastDisconnect.error.output.statusCode;
+          const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
+
+          if (shouldReconnect) {
+            setTimeout(() => {
+              startSession(shopDomain, onMessage).catch((err) =>
+                console.error('Reconnect failed for', shopDomain, err)
+              );
+            }, 5000);
+          } else {
+            try {
+              await db.query(
+                `UPDATE merchant_settings SET whatsapp_connected = false, updated_at = NOW() WHERE shop_domain = $1`,
+                [shopDomain]
+              );
+            } catch (err) {
+              console.error('Failed to update whatsapp_connected on logout:', err);
+            }
+          }
+        }
+      } catch (err) {
+        console.error('Error handling connection.update for', shopDomain, err);
+      }
+    });
+
+    sock.ev.on('creds.update', saveCreds);
+
+    sock.ev.on('messages.upsert', async (m) => {
+      try {
+        const messages = m.messages || [];
+        for (const msg of messages) {
+          if (!msg.key || msg.key.fromMe) continue;
+          const remoteJid = msg.key.remoteJid || '';
+          const phone = remoteJid.replace('@s.whatsapp.net', '');
+          const text =
+            (msg.message && msg.message.conversation) ||
+            (msg.message &&
+              msg.message.extendedTextMessage &&
+              msg.message.extendedTextMessage.text);
+
+          if (text) {
+            await onMessage(phone, text.trim());
+          }
+        }
+      } catch (err) {
+        console.error('Error handling messages.upsert for', shopDomain, err);
+      }
+    });
+
+    return sock;
+  } catch (err) {
+    console.error('Failed to start session for', shopDomain, err);
+    throw err;
+  }
+}
+
+function getQR(shopDomain) {
+  if (sessions.has(shopDomain)) {
+    return { status: 'connected', qr: null };
+  }
+  if (qrCodes.has(shopDomain)) {
+    return { status: 'pending', qr: qrCodes.get(shopDomain) };
+  }
+  return { status: 'not_started', qr: null };
+}
+
+async function sendMessage(shopDomain, phone, text) {
+  const sock = sessions.get(shopDomain);
+  if (!sock) {
+    throw new Error(`No active WhatsApp session for shop ${shopDomain}`);
+  }
+
+  let formatted = phone.replace(/\D/g, '');
+  if (formatted.startsWith('0')) {
+    formatted = '92' + formatted.slice(1);
+  } else if (formatted.startsWith('3')) {
+    formatted = '92' + formatted;
+  }
+  formatted = `${formatted}@s.whatsapp.net`;
+
+  const result = await sock.sendMessage(formatted, { text });
+  return { messageId: result.key.id };
+}
+
+async function disconnect(shopDomain) {
+  try {
+    const sock = sessions.get(shopDomain);
+    if (sock) {
+      try {
+        await sock.logout();
+      } catch (err) {
+        console.error('Error during logout for', shopDomain, err);
+      }
+    }
+    sessions.delete(shopDomain);
+    qrCodes.delete(shopDomain);
+
+    const sessionPath = path.join(SESSIONS_DIR, shopDomain);
+    fs.rmSync(sessionPath, { recursive: true, force: true });
+  } catch (err) {
+    console.error('Failed to disconnect session for', shopDomain, err);
+    throw err;
+  }
+}
+
+async function restoreAllSessions(dbInstance, handleReply) {
+  try {
+    const result = await dbInstance.query(
+      `SELECT shop_domain FROM merchant_settings WHERE whatsapp_connected = true`
+    );
+    for (const row of result.rows) {
+      const shopDomain = row.shop_domain;
+      startSession(shopDomain, (phone, text) => handleReply(shopDomain, phone, text)).catch(
+        (err) => console.error('Failed to restore session for', shopDomain, err)
+      );
+    }
+  } catch (err) {
+    console.error('Failed to restore all sessions:', err);
+  }
+}
+
+module.exports = {
+  getStatus,
+  startSession,
+  getQR,
+  sendMessage,
+  disconnect,
+  restoreAllSessions,
+};
