@@ -128,4 +128,43 @@ router.get('/callback', async (req, res) => {
   }
 });
 
+router.post('/register', async (req, res) => {
+  try {
+    const internalSecret = req.get('X-Internal-Secret');
+    if (!internalSecret || internalSecret !== process.env.SESSION_SECRET) {
+      return res.status(401).json({ error: 'Unauthorized' });
+    }
+
+    const { shop, accessToken } = req.body || {};
+
+    if (!shop || !SHOP_REGEX.test(shop) || !accessToken) {
+      return res.status(400).json({ error: 'Missing or invalid shop/accessToken' });
+    }
+
+    const shopInfo = await shopify.getShop(shop, accessToken);
+
+    await db.query(
+      `INSERT INTO merchants (shop_domain, access_token, shop_name)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (shop_domain)
+       DO UPDATE SET access_token = $2, shop_name = $3`,
+      [shop, accessToken, shopInfo.name]
+    );
+
+    await db.query(
+      `INSERT INTO merchant_settings (shop_domain)
+       VALUES ($1)
+       ON CONFLICT (shop_domain) DO NOTHING`,
+      [shop]
+    );
+
+    await shopify.registerWebhook(shop, accessToken, process.env.APP_URL);
+
+    res.json({ success: true });
+  } catch (err) {
+    console.error('Failed to register merchant:', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
 module.exports = router;
