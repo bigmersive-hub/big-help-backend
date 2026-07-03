@@ -42,8 +42,13 @@ async function startSession(shopDomain, onMessage) {
 
     const sock = makeWASocket({
       auth: state,
-      printQRInTerminal: false,
-      logger: pino({ level: 'silent' }),
+      printQRInTerminal: true,
+      logger: pino({ level: 'warn' }),
+      browser: ['Big Help', 'Chrome', '1.0.0'],
+      connectTimeoutMs: 60000,
+      defaultQueryTimeoutMs: 60000,
+      keepAliveIntervalMs: 10000,
+      retryRequestDelayMs: 2000,
     });
 
     setTimeout(() => {
@@ -56,6 +61,17 @@ async function startSession(shopDomain, onMessage) {
     sock.ev.on('connection.update', async (update) => {
       try {
         const { connection, lastDisconnect, qr } = update;
+
+        console.log(
+          'Connection update for',
+          shopDomain,
+          ':',
+          JSON.stringify({
+            connection,
+            qr: qr ? 'QR_RECEIVED' : undefined,
+            error: lastDisconnect?.error?.message,
+          })
+        );
 
         if (qr) {
           const dataUrl = await qrcode.toDataURL(qr);
