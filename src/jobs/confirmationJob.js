@@ -2,7 +2,7 @@ const db = require('../models/db');
 const whatsapp = require('../services/whatsapp');
 
 async function processConfirmation(job) {
-  const { shopDomain, confirmationId } = job.data;
+  const { shopDomain, orderId, orderName, customerName, customerPhone, amount } = job.data;
 
   try {
     const settingsResult = await db.query(
@@ -14,36 +14,35 @@ async function processConfirmation(job) {
     );
 
     const settings = settingsResult.rows[0];
-    if (!settings || !settings.whatsapp_connected) {
+    if (!settings) {
+      console.log('No merchant found for', shopDomain);
       return;
     }
 
-    const confResult = await db.query(
-      `SELECT * FROM confirmations WHERE id = $1`,
-      [confirmationId]
-    );
-    const confirmation = confResult.rows[0];
-    if (!confirmation) {
+    if (!settings.whatsapp_connected) {
+      console.log('WhatsApp not connected for', shopDomain, ', skipping');
       return;
     }
 
     const message = settings.message_template
-      .replace('{{name}}', confirmation.customer_name || '')
-      .replace('{{order}}', confirmation.order_name || '')
-      .replace('{{amount}}', confirmation.amount || '');
+      .replace('{{name}}', customerName || '')
+      .replace('{{order}}', orderName || '')
+      .replace('{{amount}}', amount || '');
 
     const { messageId } = await whatsapp.sendMessage(
       shopDomain,
-      confirmation.customer_phone,
+      customerPhone,
       message
     );
 
     await db.query(
       `UPDATE confirmations
        SET wa_message_id = $1, wa_status = 'sent', wa_sent_at = NOW(), updated_at = NOW()
-       WHERE id = $2`,
-      [messageId, confirmationId]
+       WHERE shop_domain = $2 AND order_id = $3`,
+      [messageId, shopDomain, orderId]
     );
+
+    console.log('WhatsApp sent for order ' + orderName + ' to ' + customerPhone);
   } catch (err) {
     console.error('Failed to process confirmation job:', err);
     throw err;

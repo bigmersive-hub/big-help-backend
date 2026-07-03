@@ -15,7 +15,13 @@ const PORT = process.env.PORT;
 
 app.use(helmet());
 app.use(cors());
-app.use(express.json());
+app.use((req, res, next) => {
+  if (req.path.startsWith('/webhooks')) {
+    next()
+  } else {
+    express.json()(req, res, next)
+  }
+});
 
 app.use('/webhooks', webhooksRouter);
 app.use('/auth', authRouter);

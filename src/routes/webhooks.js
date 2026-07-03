@@ -75,71 +75,82 @@ async function startAllSessions() {
 
 router.post('/orders/create', express.raw({ type: '*/*' }), async (req, res) => {
   try {
-    const hmacHeader = req.get('X-Shopify-Hmac-Sha256');
-    const shopDomain = req.get('X-Shopify-Shop-Domain');
-    const rawBody = req.body;
+    // req.body must be a Buffer here
+    const rawBody = Buffer.isBuffer(req.body)
+      ? req.body
+      : Buffer.from(JSON.stringify(req.body))
+
+    const hmac = req.headers['x-shopify-hmac-sha256']
+    const secret = process.env.SHOPIFY_WEBHOOK_SECRET
+
+    if (!hmac || !secret) {
+      return res.status(401).json({ error: 'Unauthorized' })
+    }
 
     const digest = crypto
-      .createHmac('sha256', process.env.SHOPIFY_WEBHOOK_SECRET)
+      .createHmac('sha256', secret)
       .update(rawBody)
-      .digest('base64');
+      .digest('base64')
 
-    const digestBuffer = Buffer.from(digest);
-    const hmacBuffer = Buffer.from(hmacHeader || '');
+    const digestBuffer = Buffer.from(digest)
+    const hmacBuffer = Buffer.from(hmac)
 
-    const valid =
-      digestBuffer.length === hmacBuffer.length &&
-      crypto.timingSafeEqual(digestBuffer, hmacBuffer);
-
-    if (!valid) {
-      return res.status(401).send('Invalid HMAC');
+    if (digestBuffer.length !== hmacBuffer.length ||
+        !crypto.timingSafeEqual(digestBuffer, hmacBuffer)) {
+      console.log('HMAC verification failed')
+      return res.status(401).json({ error: 'Unauthorized' })
     }
 
-    res.status(200).send('ok');
+    // Respond immediately
+    res.status(200).send('ok')
 
-    const order = JSON.parse(rawBody.toString('utf8'));
+    // Process after response
+    const order = JSON.parse(rawBody.toString())
+    const shopDomain = req.headers['x-shopify-shop-domain']
+
+    console.log('Webhook received for order:', order.name, 'shop:', shopDomain, 'payment:', order.financial_status)
 
     if (order.financial_status !== 'pending') {
-      return;
+      console.log('Skipping non-COD order:', order.name, order.financial_status)
+      return
     }
 
-    const customer = order.customer || {};
-    const shippingAddress = order.shipping_address || {};
-    const phone =
-      shippingAddress.phone || customer.phone || (order.phone || '');
-    const name =
-      shippingAddress.name ||
-      `${customer.first_name || ''} ${customer.last_name || ''}`.trim();
+    const customerPhone = order.shipping_address?.phone ||
+                          order.billing_address?.phone ||
+                          order.customer?.phone
 
-    if (!phone) {
-      return;
+    if (!customerPhone) {
+      console.log('No phone number for order:', order.name)
+      return
     }
 
-    const insertResult = await db.query(
+    const customerName = order.shipping_address?.name ||
+                         (order.customer
+                           ? (order.customer.first_name + ' ' + order.customer.last_name).trim()
+                           : 'Customer')
+
+    await db.query(
       `INSERT INTO confirmations
-        (shop_domain, order_id, order_name, customer_name, customer_phone, amount)
+       (shop_domain, order_id, order_name, customer_name, customer_phone, amount)
        VALUES ($1, $2, $3, $4, $5, $6)
-       ON CONFLICT (shop_domain, order_id) DO NOTHING
-       RETURNING id`,
-      [
-        shopDomain,
-        String(order.id),
-        order.name,
-        name,
-        phone,
-        order.total_price,
-      ]
-    );
+       ON CONFLICT (shop_domain, order_id) DO NOTHING`,
+      [shopDomain, String(order.id), order.name, customerName, customerPhone, order.total_price]
+    )
 
-    const confirmationId = insertResult.rows[0] && insertResult.rows[0].id;
-    if (!confirmationId) {
-      return;
-    }
+    await queue.add({
+      shopDomain,
+      orderId: String(order.id),
+      orderName: order.name,
+      customerName,
+      customerPhone,
+      amount: order.total_price
+    })
 
-    await queue.add({ shopDomain, confirmationId });
+    console.log('Order queued for WhatsApp:', order.name, customerPhone)
+
   } catch (err) {
-    console.error('Failed to handle orders/create webhook:', err);
+    console.error('Failed to handle orders/create webhook:', err)
   }
-});
+})
 
 module.exports = { router, startAllSessions, handleReply };
