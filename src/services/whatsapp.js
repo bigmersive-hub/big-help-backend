@@ -31,9 +31,7 @@ async function startSession(shopDomain, onMessage) {
   startingSessions.add(shopDomain);
 
   try {
-    const baileys = await import('@whiskeysockets/baileys');
-    const makeWASocket = baileys.default || baileys.makeWASocket || baileys;
-    const { useMultiFileAuthState, DisconnectReason } = baileys;
+    const { makeWASocket, useMultiFileAuthState, DisconnectReason } = await import('@whiskeysockets/baileys');
 
     const sessionPath = path.join(SESSIONS_DIR, shopDomain);
     if (!fs.existsSync(sessionPath)) {
