@@ -94,27 +94,47 @@ router.post('/settings', async (req, res) => {
 
 router.get('/whatsapp/qr', async (req, res) => {
   try {
-    const shopDomain = req.merchant.shop_domain;
+    const shop = req.merchant.shop_domain
 
-    let status = whatsapp.getQR(shopDomain);
-
-    if (status.status === 'not_started') {
-      whatsapp
-        .startSession(shopDomain, async (phone, text) => {
-          const { handleReply } = require('./webhooks');
-          await handleReply(shopDomain, phone, text);
-        })
-        .catch((err) => console.error('Failed to start session for', shopDomain, err));
-
-      status = { status: 'pending', qr: null };
+    // Check if already connected
+    const status = whatsapp.getStatus(shop)
+    if (status.connected) {
+      return res.json({ status: 'connected', qr: null, phone: status.phone })
     }
 
-    res.json(status);
+    // Check if QR already exists
+    const existing = whatsapp.getQR(shop)
+    if (existing.qr) {
+      return res.json(existing)
+    }
+
+    // Start session and wait up to 15 seconds for QR to generate
+    await new Promise((resolve) => {
+      whatsapp.startSession(shop, (phone, text) => {
+        const { handleReply } = require('./webhooks')
+        handleReply(shop, phone, text)
+      })
+
+      // Poll for QR every 500ms for up to 15 seconds
+      let attempts = 0
+      const interval = setInterval(() => {
+        attempts++
+        const result = whatsapp.getQR(shop)
+        if (result.qr || result.status === 'connected' || attempts >= 30) {
+          clearInterval(interval)
+          resolve()
+        }
+      }, 500)
+    })
+
+    const result = whatsapp.getQR(shop)
+    return res.json(result)
+
   } catch (err) {
-    console.error('Failed to get QR code:', err);
-    res.status(500).json({ error: 'Internal server error' });
+    console.error('QR endpoint error:', err.message)
+    res.status(500).json({ error: err.message })
   }
-});
+})
 
 router.get('/whatsapp/status', async (req, res) => {
   try {

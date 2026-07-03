@@ -12,6 +12,7 @@ if (!fs.existsSync(SESSIONS_DIR)) {
 
 const sessions = new Map();
 const qrCodes = new Map();
+const startingSessions = new Set();
 
 function getStatus(shopDomain) {
   const sock = sessions.get(shopDomain);
@@ -23,6 +24,12 @@ function getStatus(shopDomain) {
 }
 
 async function startSession(shopDomain, onMessage) {
+  if (startingSessions.has(shopDomain)) {
+    console.log('Session already starting for', shopDomain, '— skipping duplicate');
+    return;
+  }
+  startingSessions.add(shopDomain);
+
   try {
     const { default: makeWASocket, useMultiFileAuthState, DisconnectReason } = await import('@whiskeysockets/baileys');
 
@@ -51,6 +58,7 @@ async function startSession(shopDomain, onMessage) {
         if (connection === 'open') {
           sessions.set(shopDomain, sock);
           qrCodes.delete(shopDomain);
+          startingSessions.delete(shopDomain);
           try {
             await db.query(
               `UPDATE merchant_settings SET whatsapp_connected = true, updated_at = NOW() WHERE shop_domain = $1`,
@@ -63,6 +71,7 @@ async function startSession(shopDomain, onMessage) {
 
         if (connection === 'close') {
           sessions.delete(shopDomain);
+          startingSessions.delete(shopDomain);
           const statusCode =
             lastDisconnect &&
             lastDisconnect.error &&
