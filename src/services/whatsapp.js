@@ -2,11 +2,6 @@ const fs = require('fs');
 const path = require('path');
 const pino = require('pino');
 const qrcode = require('qrcode');
-const {
-  default: makeWASocket,
-  useMultiFileAuthState,
-  DisconnectReason,
-} = require('@whiskeysockets/baileys');
 const db = require('../models/db');
 
 const SESSIONS_DIR = path.join(__dirname, '..', '..', 'sessions');
@@ -29,6 +24,8 @@ function getStatus(shopDomain) {
 
 async function startSession(shopDomain, onMessage) {
   try {
+    const { default: makeWASocket, useMultiFileAuthState, DisconnectReason } = await import('@whiskeysockets/baileys');
+
     const sessionPath = path.join(SESSIONS_DIR, shopDomain);
     if (!fs.existsSync(sessionPath)) {
       fs.mkdirSync(sessionPath, { recursive: true });
