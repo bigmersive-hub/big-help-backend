@@ -46,6 +46,13 @@ async function startSession(shopDomain, onMessage) {
       logger: pino({ level: 'silent' }),
     });
 
+    setTimeout(() => {
+      if (startingSessions.has(shopDomain) && !sessions.has(shopDomain)) {
+        startingSessions.delete(shopDomain);
+        console.log('Session start timeout cleared for', shopDomain);
+      }
+    }, 30000);
+
     sock.ev.on('connection.update', async (update) => {
       try {
         const { connection, lastDisconnect, qr } = update;
@@ -96,6 +103,11 @@ async function startSession(shopDomain, onMessage) {
             }
           }
         }
+
+        if (connection === undefined && qr === undefined && lastDisconnect) {
+          startingSessions.delete(shopDomain);
+          console.log('Session stalled for', shopDomain);
+        }
       } catch (err) {
         console.error('Error handling connection.update for', shopDomain, err);
       }
@@ -127,8 +139,8 @@ async function startSession(shopDomain, onMessage) {
 
     return sock;
   } catch (err) {
-    console.error('Failed to start session for', shopDomain, err);
-    throw err;
+    startingSessions.delete(shopDomain);
+    console.error('startSession error for', shopDomain, ':', err.message);
   }
 }
 
