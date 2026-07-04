@@ -69,6 +69,12 @@ function startNoResponseCron() {
 db.initDB()
   .then(() => {
     startAllSessions();
+
+    const queue = require('./queue')
+    const processConfirmation = require('./src/jobs/confirmationJob')
+    queue.process(5, processConfirmation)
+    console.log('Queue processor started in main process')
+
     startNoResponseCron();
     app.listen(PORT, () => console.log('Big Help running on port', PORT));
   })
