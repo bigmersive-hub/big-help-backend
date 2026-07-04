@@ -32,6 +32,9 @@ async function startSession(shopDomain, onMessage) {
 
   try {
     const { makeWASocket, useMultiFileAuthState, DisconnectReason } = await import('@whiskeysockets/baileys');
+    const { fetchLatestBaileysVersion } = await import('@whiskeysockets/baileys')
+    const { version } = await fetchLatestBaileysVersion()
+    console.log('Using WA version:', version)
 
     const sessionPath = path.join(SESSIONS_DIR, shopDomain);
     if (!fs.existsSync(sessionPath)) {
@@ -42,14 +45,15 @@ async function startSession(shopDomain, onMessage) {
 
     const sock = makeWASocket({
       auth: state,
-      printQRInTerminal: true,
+      version: version,
+      printQRInTerminal: false,
       logger: pino({ level: 'warn' }),
       browser: ['Big Help', 'Chrome', '1.0.0'],
       connectTimeoutMs: 60000,
       defaultQueryTimeoutMs: 60000,
       keepAliveIntervalMs: 10000,
-      retryRequestDelayMs: 2000,
-    });
+      retryRequestDelayMs: 2000
+    })
 
     setTimeout(() => {
       if (startingSessions.has(shopDomain) && !sessions.has(shopDomain)) {
