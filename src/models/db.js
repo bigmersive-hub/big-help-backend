@@ -26,10 +26,34 @@ async function initDB() {
       shop_domain VARCHAR(255) UNIQUE NOT NULL REFERENCES merchants(shop_domain) ON DELETE CASCADE,
       whatsapp_connected BOOLEAN DEFAULT false,
       whatsapp_phone VARCHAR(50),
-      message_template TEXT DEFAULT 'Salam {{name}}! Aapka order {{order}} PKR {{amount}} ka place ho gaya hai. Confirm karne ke liye YES bhejein, cancel karne ke liye NO bhejein.',
+      message_template TEXT DEFAULT 'Salam *{{name}}*! 🙏
+
+Shukriya aapne humein order karne ke liye intekhab kiya.
+
+Aapka order *{{order}}* place ho gaya hai
+Amount: *PKR {{amount}}*
+
+Neeche order confirm ya cancel karein 👇
+
+Aapki support hamesha hamari priority hai! 💚',
       no_response_hours INTEGER DEFAULT 24,
       updated_at TIMESTAMP DEFAULT NOW()
     )
+  `);
+
+  await query(`
+    UPDATE merchant_settings
+    SET message_template = 'Salam *{{name}}*! 🙏
+
+Shukriya aapne humein order karne ke liye intekhab kiya.
+
+Aapka order *{{order}}* place ho gaya hai
+Amount: *PKR {{amount}}*
+
+Neeche order confirm ya cancel karein 👇
+
+Aapki support hamesha hamari priority hai! 💚'
+    WHERE message_template LIKE 'Salam%order%place ho gaya hai%'
   `);
 
   await query(`
