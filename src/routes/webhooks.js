@@ -129,6 +129,13 @@ router.post('/orders/create', express.raw({ type: '*/*' }), async (req, res) => 
                            ? (order.customer.first_name + ' ' + order.customer.last_name).trim()
                            : 'Customer')
 
+    const lineItems = order.line_items || []
+    const itemsSummary = lineItems
+      .map(item => `${item.name} × ${item.quantity}`)
+      .join(', ')
+    const shippingAddress = order.shipping_address?.address1 || ''
+    const shippingCity = order.shipping_address?.city || ''
+
     await db.query(
       `INSERT INTO confirmations
        (shop_domain, order_id, order_name, customer_name, customer_phone, amount)
@@ -143,7 +150,10 @@ router.post('/orders/create', express.raw({ type: '*/*' }), async (req, res) => 
       orderName: order.name,
       customerName,
       customerPhone,
-      amount: order.total_price
+      amount: order.total_price,
+      itemsSummary,
+      shippingAddress,
+      shippingCity
     })
 
     console.log('Order queued for WhatsApp:', order.name, customerPhone)

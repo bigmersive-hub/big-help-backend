@@ -2,7 +2,7 @@ const db = require('../models/db');
 const whatsapp = require('../services/whatsapp');
 
 async function processConfirmation(job) {
-  const { shopDomain, orderId, orderName, customerName, customerPhone, amount } = job.data;
+  const { shopDomain, orderId, orderName, customerName, customerPhone, amount, itemsSummary, shippingAddress, shippingCity } = job.data;
 
   try {
     const settingsResult = await db.query(
@@ -27,7 +27,10 @@ async function processConfirmation(job) {
     const message = settings.message_template
       .replace('{{name}}', customerName || '')
       .replace('{{order}}', orderName || '')
-      .replace('{{amount}}', amount || '');
+      .replace('{{amount}}', amount || '')
+      .replace('{{items}}', itemsSummary || '')
+      .replace('{{address}}', shippingAddress || '')
+      .replace('{{city}}', shippingCity || '');
 
     const { messageId } = await whatsapp.sendMessage(
       shopDomain,

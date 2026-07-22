@@ -30,10 +30,18 @@ async function initDB() {
 
 Shukriya aapne humein order karne ke liye intekhab kiya.
 
-Aapka order *{{order}}* place ho gaya hai
+Order Number: *{{order}}*
+
+Items: {{items}}
 Amount: *PKR {{amount}}*
 
-Neeche order confirm ya cancel karein 👇
+Address: {{address}}
+City: {{city}}
+
+Order 1 se 5 working days mein deliver ho jayega 🚚
+
+Order *confirm* karne ke liye ✅ *YES* likh kar bhejein
+Order *cancel* karne ke liye ❌ *NO* likh kar bhejein
 
 Aapki support hamesha hamari priority hai! 💚',
       no_response_hours INTEGER DEFAULT 24,
@@ -47,10 +55,18 @@ Aapki support hamesha hamari priority hai! 💚',
 
 Shukriya aapne humein order karne ke liye intekhab kiya.
 
-Aapka order *{{order}}* place ho gaya hai
+Order Number: *{{order}}*
+
+Items: {{items}}
 Amount: *PKR {{amount}}*
 
-Neeche order confirm ya cancel karein 👇
+Address: {{address}}
+City: {{city}}
+
+Order 1 se 5 working days mein deliver ho jayega 🚚
+
+Order *confirm* karne ke liye ✅ *YES* likh kar bhejein
+Order *cancel* karne ke liye ❌ *NO* likh kar bhejein
 
 Aapki support hamesha hamari priority hai! 💚'
     WHERE message_template LIKE 'Salam%order%place ho gaya hai%'
