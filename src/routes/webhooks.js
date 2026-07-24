@@ -12,6 +12,44 @@ const CANCEL_WORDS = ['no', 'n', 'nahi', 'nhi', 'cancel', '2'];
 
 async function handleReply(shopDomain, phone, text) {
   try {
+    if (phone.startsWith('POLL_VOTE_')) {
+      const orderId = phone.replace('POLL_VOTE_', '')
+      const isConfirm = text === 'YES'
+
+      const { rows } = await db.query(
+        `SELECT c.*, m.access_token FROM confirmations c
+         JOIN merchants m ON m.shop_domain = c.shop_domain
+         WHERE c.shop_domain = $1 AND c.order_id = $2 AND c.final_status = 'pending'
+         LIMIT 1`,
+        [shopDomain, orderId]
+      )
+
+      if (!rows.length) return
+
+      const conf = rows[0]
+      const tag = isConfirm ? 'Confirmed' : 'Cancelled'
+      const status = isConfirm ? 'confirmed' : 'cancelled'
+
+      await db.query(
+        'UPDATE confirmations SET final_status=$1, wa_status=$2, shopify_tagged=true, updated_at=NOW() WHERE id=$3',
+        [status, status, conf.id]
+      )
+      await shopify.tagOrder(conf.shop_domain, conf.order_id, tag, conf.access_token)
+
+      const replyText = isConfirm
+        ? 'Thank you for the confirmation! ✅ Your delivery will arrive within 1-5 working days. Sit tight, your package will be at your doorstep soon! 🚚'
+        : 'Your order has been cancelled. ❌ If you change your mind or face any issue, please let us know.'
+
+      try {
+        await whatsapp.sendMessage(shopDomain, conf.customer_phone, replyText)
+      } catch (err) {
+        console.error('Failed to send poll vote reply:', err.message)
+      }
+
+      console.log('Order', conf.order_name, 'tagged via poll vote:', tag)
+      return
+    }
+
     const clean = text.trim().toLowerCase();
 
     let outcome = null;

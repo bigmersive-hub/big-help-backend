@@ -66,6 +66,37 @@ function startNoResponseCron() {
   }, 60 * 60 * 1000);
 }
 
+function startPollFallbackCron() {
+  setInterval(async () => {
+    try {
+      const whatsapp = require('./src/services/whatsapp');
+      const pollMessages = whatsapp.getPollMessages();
+      const now = Date.now();
+      const TEN_MINUTES = 10 * 60 * 1000;
+
+      for (const [messageId, poll] of pollMessages.entries()) {
+        if (poll.resolved) {
+          pollMessages.delete(messageId); // cleanup resolved polls
+          continue;
+        }
+
+        if (now - poll.sentAt > TEN_MINUTES) {
+          try {
+            const nudgeText = "Didn't catch your tap on the poll above — please reply *YES* to confirm or *NO* to cancel your order 🙏";
+            await whatsapp.sendMessage(poll.shopDomain, poll.phone, nudgeText);
+            console.log('Sent fallback nudge for order', poll.orderId, 'to', poll.phone);
+          } catch (err) {
+            console.error('Failed to send fallback nudge:', err.message);
+          }
+          pollMessages.delete(messageId); // only nudge once
+        }
+      }
+    } catch (err) {
+      console.error('Poll fallback cron error:', err);
+    }
+  }, 2 * 60 * 1000); // check every 2 minutes
+}
+
 db.initDB()
   .then(() => {
     startAllSessions();
@@ -76,6 +107,7 @@ db.initDB()
     console.log('Queue processor started in main process')
 
     startNoResponseCron();
+    startPollFallbackCron();
     app.listen(PORT, () => console.log('Big Help running on port', PORT));
   })
   .catch((err) => {

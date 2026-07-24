@@ -32,17 +32,13 @@ async function processConfirmation(job) {
       .replace('{{address}}', shippingAddress || '')
       .replace('{{city}}', shippingCity || '');
 
-    const { messageId } = await whatsapp.sendMessage(
-      shopDomain,
-      customerPhone,
-      message
-    );
+    const result = await whatsapp.sendConfirmationPoll(shopDomain, customerPhone, orderId, message);
 
     await db.query(
       `UPDATE confirmations
        SET wa_message_id = $1, wa_status = 'sent', wa_sent_at = NOW(), updated_at = NOW()
        WHERE shop_domain = $2 AND order_id = $3`,
-      [messageId, shopDomain, orderId]
+      [result.messageId, shopDomain, orderId]
     );
 
     console.log('WhatsApp sent for order ' + orderName + ' to ' + customerPhone);

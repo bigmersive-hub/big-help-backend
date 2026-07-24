@@ -13,6 +13,7 @@ if (!fs.existsSync(SESSIONS_DIR)) {
 const sessions = new Map();
 const qrCodes = new Map();
 const startingSessions = new Set();
+const pollMessages = new Map(); // messageId -> { shopDomain, orderId, phone, message, sentAt, resolved }
 
 function getStatus(shopDomain) {
   const sock = sessions.get(shopDomain);
@@ -52,7 +53,12 @@ async function startSession(shopDomain, onMessage) {
       connectTimeoutMs: 60000,
       defaultQueryTimeoutMs: 60000,
       keepAliveIntervalMs: 10000,
-      retryRequestDelayMs: 2000
+      retryRequestDelayMs: 2000,
+      getMessage: async (key) => {
+        const stored = pollMessages.get(key.id)
+        if (stored) return stored.message.message
+        return undefined
+      }
     })
 
     setTimeout(() => {
@@ -157,6 +163,43 @@ async function startSession(shopDomain, onMessage) {
       }
     });
 
+    sock.ev.on('messages.update', async (events) => {
+      try {
+        const { getAggregateVotesInPollMessage } = await import('@whiskeysockets/baileys')
+
+        for (const { key, update } of events) {
+          if (!update.pollUpdates) continue
+
+          const stored = pollMessages.get(key.id)
+          if (!stored) continue
+
+          try {
+            const aggregation = getAggregateVotesInPollMessage({
+              message: stored.message.message,
+              pollUpdates: update.pollUpdates
+            })
+
+            const winningOption = aggregation.find(opt => opt.voters && opt.voters.length > 0)
+            if (!winningOption) continue
+
+            stored.resolved = true
+            console.log('Poll vote decrypted successfully:', winningOption.name, 'for order', stored.orderId)
+
+            const isConfirm = winningOption.name.includes('Yes')
+            const isCancel = winningOption.name.includes('No')
+
+            if (isConfirm || isCancel) {
+              await onMessage('POLL_VOTE_' + stored.orderId, isConfirm ? 'YES' : 'NO')
+            }
+          } catch (err) {
+            console.log('Poll vote decrypt failed (will fall back to text nudge):', err.message)
+          }
+        }
+      } catch (err) {
+        console.error('Error handling messages.update for', shopDomain, err);
+      }
+    });
+
     return sock;
   } catch (err) {
     startingSessions.delete(shopDomain);
@@ -190,6 +233,39 @@ async function sendMessage(shopDomain, phone, text) {
 
   const result = await sock.sendMessage(formatted, { text });
   return { messageId: result.key.id };
+}
+
+async function sendConfirmationPoll(shopDomain, phone, orderId, questionText) {
+  const sock = sessions.get(shopDomain)
+  if (!sock) throw new Error('WhatsApp not connected for ' + shopDomain)
+
+  let formattedPhone = phone.replace(/\D/g, '')
+  if (formattedPhone.startsWith('0')) formattedPhone = '92' + formattedPhone.slice(1)
+  if (formattedPhone.startsWith('3')) formattedPhone = '92' + formattedPhone
+  formattedPhone = formattedPhone + '@s.whatsapp.net'
+
+  const sentMessage = await sock.sendMessage(formattedPhone, {
+    poll: {
+      name: questionText,
+      values: ['✅ Yes, Confirm', '❌ No, Cancel'],
+      selectableCount: 1
+    }
+  })
+
+  pollMessages.set(sentMessage.key.id, {
+    shopDomain,
+    orderId,
+    phone,
+    message: sentMessage,
+    sentAt: Date.now(),
+    resolved: false
+  })
+
+  return { messageId: sentMessage.key.id }
+}
+
+function getPollMessages() {
+  return pollMessages
 }
 
 async function disconnect(shopDomain) {
@@ -234,6 +310,8 @@ module.exports = {
   startSession,
   getQR,
   sendMessage,
+  sendConfirmationPoll,
+  getPollMessages,
   disconnect,
   restoreAllSessions,
 };
