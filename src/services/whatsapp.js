@@ -48,7 +48,7 @@ async function startSession(shopDomain, onMessage) {
       auth: state,
       version: version,
       printQRInTerminal: false,
-      logger: pino({ level: 'warn' }),
+      logger: pino({ level: 'debug' }),
       browser: ['Big Help', 'Chrome', '1.0.0'],
       connectTimeoutMs: 60000,
       defaultQueryTimeoutMs: 60000,
