@@ -1,27 +1,19 @@
+const wppconnect = require('@wppconnect-team/wppconnect');
 const fs = require('fs');
 const path = require('path');
-const pino = require('pino');
-const qrcode = require('qrcode');
-const db = require('../models/db');
 
-const SESSIONS_DIR = path.join(__dirname, '..', '..', 'sessions');
-
-if (!fs.existsSync(SESSIONS_DIR)) {
-  fs.mkdirSync(SESSIONS_DIR, { recursive: true });
-}
-
-const sessions = new Map();
-const qrCodes = new Map();
+const SESSIONS_DIR = path.join(process.cwd(), 'sessions');
+const sessions = new Map(); // shopDomain -> wppconnect client
+const qrCodes = new Map(); // shopDomain -> base64 QR
+const onMessageCallbacks = new Map(); // shopDomain -> callback fn
 const startingSessions = new Set();
-const pollMessages = new Map(); // messageId -> { shopDomain, orderId, phone, message, sentAt, resolved }
+const pollTracking = new Map(); // messageId -> { shopDomain, orderId, phone, sentAt, resolved }
+
+if (!fs.existsSync(SESSIONS_DIR)) fs.mkdirSync(SESSIONS_DIR, { recursive: true });
 
 function getStatus(shopDomain) {
-  const sock = sessions.get(shopDomain);
-  if (!sock) {
-    return { connected: false, phone: null };
-  }
-  const phone = sock.user && sock.user.id ? sock.user.id.split(':')[0] : null;
-  return { connected: true, phone };
+  const client = sessions.get(shopDomain);
+  return { connected: !!client, phone: null };
 }
 
 async function startSession(shopDomain, onMessage) {
@@ -30,279 +22,155 @@ async function startSession(shopDomain, onMessage) {
     return;
   }
   startingSessions.add(shopDomain);
+  onMessageCallbacks.set(shopDomain, onMessage);
+
+  const timeoutGuard = setTimeout(() => {
+    if (startingSessions.has(shopDomain) && !sessions.has(shopDomain)) {
+      startingSessions.delete(shopDomain);
+      console.log('Session start timeout cleared for', shopDomain);
+    }
+  }, 60000);
 
   try {
-    const { makeWASocket, useMultiFileAuthState, DisconnectReason } = await import('@whiskeysockets/baileys');
-    const { fetchLatestBaileysVersion } = await import('@whiskeysockets/baileys')
-    const { version } = await fetchLatestBaileysVersion()
-    console.log('Using WA version:', version)
-
-    const sessionPath = path.join(SESSIONS_DIR, shopDomain);
-    if (!fs.existsSync(sessionPath)) {
-      fs.mkdirSync(sessionPath, { recursive: true });
-    }
-
-    const { state, saveCreds } = await useMultiFileAuthState(sessionPath);
-
-    const sock = makeWASocket({
-      auth: state,
-      version: version,
-      printQRInTerminal: false,
-      logger: pino({ level: 'debug' }),
-      browser: ['Big Help', 'Chrome', '1.0.0'],
-      connectTimeoutMs: 60000,
-      defaultQueryTimeoutMs: 60000,
-      keepAliveIntervalMs: 10000,
-      retryRequestDelayMs: 2000,
-      getMessage: async (key) => {
-        const stored = pollMessages.get(key.id)
-        if (stored) return stored.message.message
-        return undefined
-      }
-    })
-
-    setTimeout(() => {
-      if (startingSessions.has(shopDomain) && !sessions.has(shopDomain)) {
-        startingSessions.delete(shopDomain);
-        console.log('Session start timeout cleared for', shopDomain);
-      }
-    }, 30000);
-
-    sock.ev.on('connection.update', async (update) => {
-      try {
-        const { connection, lastDisconnect, qr } = update;
-
-        console.log(
-          'Connection update for',
-          shopDomain,
-          ':',
-          JSON.stringify({
-            connection,
-            qr: qr ? 'QR_RECEIVED' : undefined,
-            error: lastDisconnect?.error?.message,
-          })
-        );
-
-        if (qr) {
-          const dataUrl = await qrcode.toDataURL(qr);
-          qrCodes.set(shopDomain, dataUrl);
-        }
-
-        if (connection === 'open') {
-          sessions.set(shopDomain, sock);
+    const client = await wppconnect.create({
+      session: shopDomain,
+      folderNameToken: SESSIONS_DIR,
+      catchQR: async (base64Qr) => {
+        qrCodes.set(shopDomain, base64Qr);
+        console.log('QR generated for', shopDomain);
+      },
+      statusFind: (statusSession) => {
+        console.log('Status for', shopDomain, ':', statusSession);
+        if (statusSession === 'isLogged' || statusSession === 'inChat') {
+          sessions.set(shopDomain, client);
           qrCodes.delete(shopDomain);
           startingSessions.delete(shopDomain);
-          try {
-            await db.query(
-              `UPDATE merchant_settings SET whatsapp_connected = true, updated_at = NOW() WHERE shop_domain = $1`,
-              [shopDomain]
-            );
-          } catch (err) {
-            console.error('Failed to update whatsapp_connected:', err);
-          }
+          clearTimeout(timeoutGuard);
         }
-
-        if (connection === 'close') {
+        if (statusSession === 'notLogged' || statusSession === 'browserClose') {
           sessions.delete(shopDomain);
           startingSessions.delete(shopDomain);
-          const statusCode =
-            lastDisconnect &&
-            lastDisconnect.error &&
-            lastDisconnect.error.output &&
-            lastDisconnect.error.output.statusCode;
-          const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
-
-          if (shouldReconnect) {
-            setTimeout(() => {
-              startSession(shopDomain, onMessage).catch((err) =>
-                console.error('Reconnect failed for', shopDomain, err)
-              );
-            }, 5000);
-          } else {
-            try {
-              await db.query(
-                `UPDATE merchant_settings SET whatsapp_connected = false, updated_at = NOW() WHERE shop_domain = $1`,
-                [shopDomain]
-              );
-            } catch (err) {
-              console.error('Failed to update whatsapp_connected on logout:', err);
-            }
-          }
         }
+      },
+      headless: true,
+      puppeteerOptions: {
+        args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-gpu']
+      },
+      logQR: false,
+      disableWelcome: true,
+      autoClose: 0 // never auto-close
+    });
 
-        if (connection === undefined && qr === undefined && lastDisconnect) {
-          startingSessions.delete(shopDomain);
-          console.log('Session stalled for', shopDomain);
-        }
-      } catch (err) {
-        console.error('Error handling connection.update for', shopDomain, err);
+    sessions.set(shopDomain, client);
+    qrCodes.delete(shopDomain);
+    startingSessions.delete(shopDomain);
+    clearTimeout(timeoutGuard);
+    console.log('WPPConnect session ready for', shopDomain);
+
+    client.onMessage(async (message) => {
+      if (message.isGroupMsg || message.fromMe) return;
+      const phone = message.from.replace('@c.us', '').replace('@s.whatsapp.net', '').replace('@lid', '');
+      const text = message.body || '';
+      if (!text) return;
+      const cb = onMessageCallbacks.get(shopDomain);
+      if (cb) cb(phone, text.trim());
+    });
+
+    client.onPollResponse(async (poll) => {
+      const messageId = poll.msgId?._serialized || poll.msgId;
+      const tracked = pollTracking.get(messageId);
+      if (!tracked) {
+        console.log('Poll vote received for untracked poll:', messageId);
+        return;
+      }
+      tracked.resolved = true;
+      const selected = poll.selectedOptions && poll.selectedOptions[0];
+      if (!selected) return;
+
+      console.log('Poll vote decrypted successfully:', selected.name, 'for order', tracked.orderId);
+      const isConfirm = selected.name.includes('Yes');
+      const isCancel = selected.name.includes('No');
+      const cb = onMessageCallbacks.get(shopDomain);
+      if (cb && (isConfirm || isCancel)) {
+        cb('POLL_VOTE_' + tracked.orderId, isConfirm ? 'YES' : 'NO');
       }
     });
 
-    sock.ev.on('creds.update', saveCreds);
-
-    sock.ev.on('messages.upsert', async (m) => {
-      try {
-        const messages = m.messages || [];
-        for (const msg of messages) {
-          if (!msg.key || msg.key.fromMe) continue;
-          const remoteJid = msg.key.remoteJid || '';
-          const phone = remoteJid.replace('@s.whatsapp.net', '');
-          const text =
-            (msg.message && msg.message.conversation) ||
-            (msg.message &&
-              msg.message.extendedTextMessage &&
-              msg.message.extendedTextMessage.text);
-
-          if (text) {
-            await onMessage(phone, text.trim());
-          }
-        }
-      } catch (err) {
-        console.error('Error handling messages.upsert for', shopDomain, err);
-      }
-    });
-
-    sock.ev.on('messages.update', async (events) => {
-      try {
-        const { getAggregateVotesInPollMessage } = await import('@whiskeysockets/baileys')
-
-        for (const { key, update } of events) {
-          if (!update.pollUpdates) continue
-
-          const stored = pollMessages.get(key.id)
-          if (!stored) continue
-
-          try {
-            const aggregation = getAggregateVotesInPollMessage({
-              message: stored.message.message,
-              pollUpdates: update.pollUpdates
-            })
-
-            const winningOption = aggregation.find(opt => opt.voters && opt.voters.length > 0)
-            if (!winningOption) continue
-
-            stored.resolved = true
-            console.log('Poll vote decrypted successfully:', winningOption.name, 'for order', stored.orderId)
-
-            const isConfirm = winningOption.name.includes('Yes')
-            const isCancel = winningOption.name.includes('No')
-
-            if (isConfirm || isCancel) {
-              await onMessage('POLL_VOTE_' + stored.orderId, isConfirm ? 'YES' : 'NO')
-            }
-          } catch (err) {
-            console.log('Poll vote decrypt failed (will fall back to text nudge):', err.message)
-          }
-        }
-      } catch (err) {
-        console.error('Error handling messages.update for', shopDomain, err);
-      }
-    });
-
-    return sock;
   } catch (err) {
     startingSessions.delete(shopDomain);
+    clearTimeout(timeoutGuard);
     console.error('startSession error for', shopDomain, ':', err.message);
   }
 }
 
 function getQR(shopDomain) {
-  if (sessions.has(shopDomain)) {
-    return { status: 'connected', qr: null };
-  }
-  if (qrCodes.has(shopDomain)) {
-    return { status: 'pending', qr: qrCodes.get(shopDomain) };
-  }
+  if (sessions.has(shopDomain)) return { status: 'connected', qr: null };
+  if (qrCodes.has(shopDomain)) return { status: 'pending', qr: qrCodes.get(shopDomain) };
   return { status: 'not_started', qr: null };
 }
 
-async function sendMessage(shopDomain, phone, text) {
-  const sock = sessions.get(shopDomain);
-  if (!sock) {
-    throw new Error(`No active WhatsApp session for shop ${shopDomain}`);
-  }
-
+function formatPhone(phone) {
   let formatted = phone.replace(/\D/g, '');
-  if (formatted.startsWith('0')) {
-    formatted = '92' + formatted.slice(1);
-  } else if (formatted.startsWith('3')) {
-    formatted = '92' + formatted;
-  }
-  formatted = `${formatted}@s.whatsapp.net`;
+  if (formatted.startsWith('0')) formatted = '92' + formatted.slice(1);
+  if (formatted.startsWith('3')) formatted = '92' + formatted;
+  return formatted + '@c.us';
+}
 
-  const result = await sock.sendMessage(formatted, { text });
-  return { messageId: result.key.id };
+async function sendMessage(shopDomain, phone, text) {
+  const client = sessions.get(shopDomain);
+  if (!client) throw new Error('WhatsApp not connected for ' + shopDomain);
+  const formattedPhone = formatPhone(phone);
+  const result = await client.sendText(formattedPhone, text);
+  return { messageId: result.id || result._serialized };
 }
 
 async function sendConfirmationPoll(shopDomain, phone, orderId, questionText) {
-  const sock = sessions.get(shopDomain)
-  if (!sock) throw new Error('WhatsApp not connected for ' + shopDomain)
+  const client = sessions.get(shopDomain);
+  if (!client) throw new Error('WhatsApp not connected for ' + shopDomain);
+  const formattedPhone = formatPhone(phone);
 
-  let formattedPhone = phone.replace(/\D/g, '')
-  if (formattedPhone.startsWith('0')) formattedPhone = '92' + formattedPhone.slice(1)
-  if (formattedPhone.startsWith('3')) formattedPhone = '92' + formattedPhone
-  formattedPhone = formattedPhone + '@s.whatsapp.net'
+  const result = await client.sendPollMessage(
+    formattedPhone,
+    questionText,
+    ['✅ Yes, Confirm', '❌ No, Cancel']
+  );
 
-  const sentMessage = await sock.sendMessage(formattedPhone, {
-    poll: {
-      name: questionText,
-      values: ['✅ Yes, Confirm', '❌ No, Cancel'],
-      selectableCount: 1
-    }
-  })
-
-  pollMessages.set(sentMessage.key.id, {
+  const messageId = result.id || result._serialized;
+  pollTracking.set(messageId, {
     shopDomain,
     orderId,
     phone,
-    message: sentMessage,
     sentAt: Date.now(),
     resolved: false
-  })
+  });
 
-  return { messageId: sentMessage.key.id }
-}
-
-function getPollMessages() {
-  return pollMessages
+  return { messageId };
 }
 
 async function disconnect(shopDomain) {
-  try {
-    const sock = sessions.get(shopDomain);
-    if (sock) {
-      try {
-        await sock.logout();
-      } catch (err) {
-        console.error('Error during logout for', shopDomain, err);
-      }
-    }
-    sessions.delete(shopDomain);
-    qrCodes.delete(shopDomain);
+  const client = sessions.get(shopDomain);
+  if (client) {
+    try { await client.logout(); } catch (e) { console.error('Logout error:', e.message); }
+    try { await client.close(); } catch (e) { console.error('Close error:', e.message); }
+  }
+  sessions.delete(shopDomain);
+  qrCodes.delete(shopDomain);
+  const tokenDir = path.join(SESSIONS_DIR, shopDomain);
+  if (fs.existsSync(tokenDir)) fs.rmSync(tokenDir, { recursive: true, force: true });
+}
 
-    const sessionPath = path.join(SESSIONS_DIR, shopDomain);
-    fs.rmSync(sessionPath, { recursive: true, force: true });
-  } catch (err) {
-    console.error('Failed to disconnect session for', shopDomain, err);
-    throw err;
+async function restoreAllSessions(db, handleReply) {
+  const { rows } = await db.query(
+    'SELECT shop_domain FROM merchant_settings WHERE whatsapp_connected = true'
+  );
+  console.log('Restoring', rows.length, 'WhatsApp sessions');
+  for (const row of rows) {
+    startSession(row.shop_domain, (phone, text) => handleReply(row.shop_domain, phone, text));
   }
 }
 
-async function restoreAllSessions(dbInstance, handleReply) {
-  try {
-    const result = await dbInstance.query(
-      `SELECT shop_domain FROM merchant_settings WHERE whatsapp_connected = true`
-    );
-    for (const row of result.rows) {
-      const shopDomain = row.shop_domain;
-      startSession(shopDomain, (phone, text) => handleReply(shopDomain, phone, text)).catch(
-        (err) => console.error('Failed to restore session for', shopDomain, err)
-      );
-    }
-  } catch (err) {
-    console.error('Failed to restore all sessions:', err);
-  }
+function getPollMessages() {
+  return pollTracking;
 }
 
 module.exports = {
@@ -311,7 +179,7 @@ module.exports = {
   getQR,
   sendMessage,
   sendConfirmationPoll,
-  getPollMessages,
   disconnect,
   restoreAllSessions,
+  getPollMessages
 };
