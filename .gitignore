@@ -2,3 +2,7 @@ node_modules/
 sessions/
 .env
 npm-debug.log
+poll-test-session/
+poll-test-wppconnect-session/
+tokens/
+.wwebjs_cache/
