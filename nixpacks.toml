@@ -1,5 +1,5 @@
 [phases.setup]
-nixPkgs = ["chromium"]
+nixPkgs = ["nodejs_22", "chromium"]
 cmds = ["ln -sf $(which chromium) /usr/bin/chromium"]
 
 [start]
