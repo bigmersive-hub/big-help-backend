@@ -52,6 +52,7 @@ async function startSession(shopDomain, onMessage) {
   }, 60000);
 
   try {
+    let isSessionLogged = false;
     const client = await wppconnect.create({
       session: shopDomain,
       folderNameToken: SESSIONS_DIR,
@@ -62,10 +63,8 @@ async function startSession(shopDomain, onMessage) {
       statusFind: (statusSession) => {
         console.log('Status for', shopDomain, ':', statusSession);
         if (statusSession === 'isLogged' || statusSession === 'inChat') {
-          sessions.set(shopDomain, client);
+          isSessionLogged = true;
           qrCodes.delete(shopDomain);
-          startingSessions.delete(shopDomain);
-          clearTimeout(timeoutGuard);
         }
         if (statusSession === 'notLogged' || statusSession === 'browserClose') {
           sessions.delete(shopDomain);
@@ -82,11 +81,17 @@ async function startSession(shopDomain, onMessage) {
       autoClose: 0 // never auto-close
     });
 
-    sessions.set(shopDomain, client);
-    qrCodes.delete(shopDomain);
-    startingSessions.delete(shopDomain);
-    clearTimeout(timeoutGuard);
-    console.log('WPPConnect session ready for', shopDomain);
+    if (isSessionLogged) {
+      sessions.set(shopDomain, client);
+      qrCodes.delete(shopDomain);
+      startingSessions.delete(shopDomain);
+      clearTimeout(timeoutGuard);
+      console.log('WPPConnect session ready for', shopDomain);
+    } else {
+      startingSessions.delete(shopDomain);
+      clearTimeout(timeoutGuard);
+      console.error('Session for', shopDomain, 'did not reach logged-in state before create() resolved - not registering as connected');
+    }
 
     client.onMessage(async (message) => {
       if (message.isGroupMsg || message.fromMe) return;
