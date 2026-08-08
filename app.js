@@ -114,3 +114,26 @@ db.initDB()
     console.error('Startup failed:', err);
     process.exit(1);
   });
+
+process.on('SIGTERM', async () => {
+  console.log('SIGTERM received, closing WhatsApp sessions gracefully...');
+  const whatsapp = require('./src/services/whatsapp');
+  try {
+    await whatsapp.closeAllSessions();
+    console.log('All WhatsApp sessions closed cleanly');
+  } catch (err) {
+    console.error('Error closing sessions on shutdown:', err.message);
+  }
+  process.exit(0);
+});
+
+process.on('SIGINT', async () => {
+  console.log('SIGINT received, closing WhatsApp sessions gracefully...');
+  const whatsapp = require('./src/services/whatsapp');
+  try {
+    await whatsapp.closeAllSessions();
+  } catch (err) {
+    console.error('Error closing sessions on shutdown:', err.message);
+  }
+  process.exit(0);
+});

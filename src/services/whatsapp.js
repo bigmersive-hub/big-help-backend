@@ -200,6 +200,17 @@ function getPollMessages() {
   return pollTracking;
 }
 
+async function closeAllSessions() {
+  for (const [shopDomain, client] of sessions.entries()) {
+    try {
+      await client.close();
+      console.log('Closed session for', shopDomain);
+    } catch (err) {
+      console.error('Error closing session for', shopDomain, ':', err.message);
+    }
+  }
+}
+
 module.exports = {
   getStatus,
   startSession,
@@ -208,5 +219,6 @@ module.exports = {
   sendConfirmationPoll,
   disconnect,
   restoreAllSessions,
-  getPollMessages
+  getPollMessages,
+  closeAllSessions
 };
