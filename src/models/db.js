@@ -96,6 +96,101 @@ Aapki support hamesha hamari priority hai! 💚'
   await query(`CREATE INDEX IF NOT EXISTS idx_conf_shop ON confirmations(shop_domain)`);
   await query(`CREATE INDEX IF NOT EXISTS idx_conf_status ON confirmations(final_status)`);
   await query(`CREATE INDEX IF NOT EXISTS idx_conf_created ON confirmations(created_at DESC)`);
+
+  await query(`ALTER TABLE merchant_settings ADD COLUMN IF NOT EXISTS shipping_notification_enabled BOOLEAN DEFAULT true`);
+  await query(`ALTER TABLE merchant_settings ADD COLUMN IF NOT EXISTS shipping_message_template TEXT DEFAULT 'Hey *{{name}}*,
+
+Great news — aapka order *{{order}}* pack ho kar dispatch ho gaya hai! 🚚
+
+📍 Courier: {{courier}}
+📦 Tracking Number: {{tracking}}
+
+Track karein 👇
+{{tracking_url}}
+
+Shukriya humein choose karne ke liye! 💚'`);
+
+  await query(`ALTER TABLE merchant_settings ADD COLUMN IF NOT EXISTS courier_name VARCHAR(50) DEFAULT 'Leopards'`);
+
+  await query(`ALTER TABLE merchant_settings ADD COLUMN IF NOT EXISTS abandoned_cart_enabled BOOLEAN DEFAULT false`);
+  await query(`ALTER TABLE merchant_settings ADD COLUMN IF NOT EXISTS abandoned_cart_hours INTEGER DEFAULT 1`);
+  await query(`ALTER TABLE merchant_settings ADD COLUMN IF NOT EXISTS abandoned_cart_template TEXT DEFAULT 'Salam *{{name}}*! 👋
+
+Humne dekha aapne kuch items cart mein chore diye:
+
+{{items}}
+
+Complete karne ke liye click karein 👇
+{{checkout_url}}
+
+Koi sawal ho tou humein message karein! 💬'`);
+
+  await query(`ALTER TABLE merchant_settings ADD COLUMN IF NOT EXISTS offers_enabled BOOLEAN DEFAULT false`);
+  await query(`ALTER TABLE merchant_settings ADD COLUMN IF NOT EXISTS back_in_stock_enabled BOOLEAN DEFAULT false`);
+
+  await query(`
+    CREATE TABLE IF NOT EXISTS shipping_notifications (
+      id SERIAL PRIMARY KEY,
+      shop_domain VARCHAR(255) NOT NULL,
+      order_id VARCHAR(255) NOT NULL,
+      order_name VARCHAR(100),
+      customer_phone VARCHAR(30),
+      courier VARCHAR(50),
+      tracking_number VARCHAR(100),
+      wa_status VARCHAR(30) DEFAULT 'pending',
+      sent_at TIMESTAMP DEFAULT NOW(),
+      UNIQUE(shop_domain, order_id)
+    )
+  `);
+
+  await query(`
+    CREATE TABLE IF NOT EXISTS abandoned_checkouts (
+      id SERIAL PRIMARY KEY,
+      shop_domain VARCHAR(255) NOT NULL,
+      checkout_id VARCHAR(255) NOT NULL,
+      customer_name VARCHAR(255),
+      customer_phone VARCHAR(30),
+      items_summary TEXT,
+      checkout_url TEXT,
+      total_price DECIMAL(10,2),
+      marketing_consent BOOLEAN DEFAULT false,
+      reminder_sent_at TIMESTAMP,
+      recovered BOOLEAN DEFAULT false,
+      abandoned_at TIMESTAMP DEFAULT NOW(),
+      UNIQUE(shop_domain, checkout_id)
+    )
+  `);
+
+  await query(`
+    CREATE TABLE IF NOT EXISTS broadcast_campaigns (
+      id SERIAL PRIMARY KEY,
+      shop_domain VARCHAR(255) NOT NULL,
+      campaign_name VARCHAR(255),
+      message_text TEXT,
+      status VARCHAR(30) DEFAULT 'draft',
+      recipients_count INTEGER DEFAULT 0,
+      sent_count INTEGER DEFAULT 0,
+      created_at TIMESTAMP DEFAULT NOW(),
+      sent_at TIMESTAMP
+    )
+  `);
+
+  await query(`
+    CREATE TABLE IF NOT EXISTS stock_alert_subscriptions (
+      id SERIAL PRIMARY KEY,
+      shop_domain VARCHAR(255) NOT NULL,
+      product_id VARCHAR(255) NOT NULL,
+      variant_id VARCHAR(255),
+      customer_phone VARCHAR(30),
+      notified BOOLEAN DEFAULT false,
+      created_at TIMESTAMP DEFAULT NOW()
+    )
+  `);
+
+  await query(`CREATE INDEX IF NOT EXISTS idx_shipping_shop ON shipping_notifications(shop_domain)`);
+  await query(`CREATE INDEX IF NOT EXISTS idx_abandoned_shop ON abandoned_checkouts(shop_domain)`);
+  await query(`CREATE INDEX IF NOT EXISTS idx_abandoned_reminder ON abandoned_checkouts(reminder_sent_at)`);
+  await query(`CREATE INDEX IF NOT EXISTS idx_stock_shop ON stock_alert_subscriptions(shop_domain)`);
 }
 
 module.exports = {
