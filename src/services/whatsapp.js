@@ -78,6 +78,7 @@ async function startSession(shopDomain, onMessage) {
     });
 
     client.onPollResponse(async (poll) => {
+      console.log('RAW POLL RESPONSE:', JSON.stringify(poll, null, 2));
       const messageId = poll.msgId?._serialized || poll.msgId;
       const tracked = pollTracking.get(messageId);
       if (!tracked) {
