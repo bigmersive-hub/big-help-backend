@@ -11,12 +11,32 @@ const pollTracking = new Map(); // messageId -> { shopDomain, orderId, phone, se
 
 if (!fs.existsSync(SESSIONS_DIR)) fs.mkdirSync(SESSIONS_DIR, { recursive: true });
 
+function clearStaleLocks(shopDomain) {
+  const sessionPath = path.join(SESSIONS_DIR, shopDomain);
+  const lockFiles = ['SingletonLock', 'SingletonCookie', 'SingletonSocket'];
+  for (const file of lockFiles) {
+    const filePath = path.join(sessionPath, file);
+    if (fs.existsSync(filePath)) {
+      try {
+        fs.unlinkSync(filePath);
+        console.log('Cleared stale lock file:', file, 'for', shopDomain);
+      } catch (err) {
+        console.error('Failed to clear lock file:', file, err.message);
+      }
+    }
+  }
+}
+
 function getStatus(shopDomain) {
   const client = sessions.get(shopDomain);
   return { connected: !!client, phone: null };
 }
 
 async function startSession(shopDomain, onMessage) {
+  if (!sessions.has(shopDomain)) {
+    clearStaleLocks(shopDomain);
+  }
+
   if (startingSessions.has(shopDomain)) {
     console.log('Session already starting for', shopDomain, '— skipping duplicate');
     return;
