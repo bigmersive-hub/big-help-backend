@@ -103,7 +103,6 @@ async function startSession(shopDomain, onMessage) {
     });
 
     client.onPollResponse(async (poll) => {
-      console.log('RAW POLL RESPONSE:', JSON.stringify(poll, null, 2));
       const messageId = poll.msgId?._serialized || poll.msgId;
       const tracked = pollTracking.get(messageId);
       if (!tracked) {
@@ -111,7 +110,8 @@ async function startSession(shopDomain, onMessage) {
         return;
       }
       tracked.resolved = true;
-      const selected = poll.selectedOptions && poll.selectedOptions[0];
+      const validOptions = (poll.selectedOptions || []).filter(opt => opt != null);
+      const selected = validOptions[0];
       if (!selected) return;
 
       console.log('Poll vote decrypted successfully:', selected.name, 'for order', tracked.orderId);
