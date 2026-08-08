@@ -54,6 +54,7 @@ async function startSession(shopDomain, onMessage) {
       },
       headless: true,
       puppeteerOptions: {
+        executablePath: process.env.CHROMIUM_PATH || '/usr/bin/chromium',
         args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-gpu']
       },
       logQR: false,

@@ -1,0 +1,6 @@
+[phases.setup]
+nixPkgs = ["chromium"]
+cmds = ["ln -sf $(which chromium) /usr/bin/chromium"]
+
+[start]
+cmd = "node app.js"
