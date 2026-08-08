@@ -62,7 +62,7 @@ async function startSession(shopDomain, onMessage) {
       },
       statusFind: (statusSession) => {
         console.log('Status for', shopDomain, ':', statusSession);
-        if (statusSession === 'isLogged' || statusSession === 'inChat') {
+        if (statusSession === 'isLogged' || statusSession === 'inChat' || statusSession === 'qrReadSuccess') {
           isSessionLogged = true;
           qrCodes.delete(shopDomain);
         }
