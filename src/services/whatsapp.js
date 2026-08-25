@@ -1,6 +1,7 @@
 const wppconnect = require('@wppconnect-team/wppconnect');
 const fs = require('fs');
 const path = require('path');
+const db = require('../models/db');
 
 const SESSIONS_DIR = path.join(process.cwd(), 'sessions');
 const sessions = new Map(); // shopDomain -> wppconnect client
@@ -87,6 +88,16 @@ async function startSession(shopDomain, onMessage) {
       startingSessions.delete(shopDomain);
       clearTimeout(timeoutGuard);
       console.log('WPPConnect session ready for', shopDomain);
+
+      try {
+        await db.query(
+          'UPDATE merchant_settings SET whatsapp_connected = true WHERE shop_domain = $1',
+          [shopDomain]
+        );
+        console.log('Marked whatsapp_connected = true in DB for', shopDomain);
+      } catch (err) {
+        console.error('Failed to update whatsapp_connected in DB for', shopDomain, ':', err.message);
+      }
     } else {
       startingSessions.delete(shopDomain);
       clearTimeout(timeoutGuard);
@@ -120,6 +131,23 @@ async function startSession(shopDomain, onMessage) {
       const cb = onMessageCallbacks.get(shopDomain);
       if (cb && (isConfirm || isCancel)) {
         cb('POLL_VOTE_' + tracked.orderId, isConfirm ? 'YES' : 'NO');
+      }
+    });
+
+    client.onStateChange(async (state) => {
+      console.log('State change for', shopDomain, ':', state);
+      if (state === 'CONFLICT' || state === 'UNPAIRED' || state === 'UNPAIRED_IDLE' || state === 'DEPRECATED_VERSION') {
+        console.log('Session disconnected for', shopDomain, '- clearing state');
+        sessions.delete(shopDomain);
+        try {
+          await db.query(
+            'UPDATE merchant_settings SET whatsapp_connected = false WHERE shop_domain = $1',
+            [shopDomain]
+          );
+          console.log('Marked whatsapp_connected = false in DB for', shopDomain, 'due to state:', state);
+        } catch (err) {
+          console.error('Failed to update whatsapp_connected on disconnect for', shopDomain, ':', err.message);
+        }
       }
     });
 
