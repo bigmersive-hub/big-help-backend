@@ -14,15 +14,42 @@ if (!fs.existsSync(SESSIONS_DIR)) fs.mkdirSync(SESSIONS_DIR, { recursive: true }
 
 function clearStaleLocks(shopDomain) {
   const sessionPath = path.join(SESSIONS_DIR, shopDomain);
-  const lockFiles = ['SingletonLock', 'SingletonCookie', 'SingletonSocket'];
-  for (const file of lockFiles) {
+  const lockFilePath = path.join(sessionPath, 'SingletonLock');
+  const otherLockFiles = ['SingletonCookie', 'SingletonSocket'];
+
+  if (fs.existsSync(lockFilePath)) {
+    try {
+      const os = require('os');
+      const currentHostname = os.hostname();
+      const linkTarget = fs.readlinkSync(lockFilePath);
+      // linkTarget looks like "<hostname>-<pid>"
+      const lockHostname = linkTarget.split('-').slice(0, -1).join('-');
+
+      if (lockHostname !== currentHostname) {
+        fs.unlinkSync(lockFilePath);
+        console.log('Cleared stale SingletonLock from different container (', lockHostname, 'vs current', currentHostname, ') for', shopDomain);
+      } else {
+        console.log('SingletonLock belongs to THIS container (', currentHostname, ') for', shopDomain, '- not clearing, may be a legitimate active session');
+      }
+    } catch (err) {
+      // If we can't read the symlink at all, it's likely corrupted/orphaned - safe to remove
+      try {
+        fs.unlinkSync(lockFilePath);
+        console.log('Cleared unreadable/corrupted SingletonLock for', shopDomain, '(error was:', err.message, ')');
+      } catch (unlinkErr) {
+        console.error('Failed to clear SingletonLock for', shopDomain, ':', unlinkErr.message);
+      }
+    }
+  }
+
+  for (const file of otherLockFiles) {
     const filePath = path.join(sessionPath, file);
     if (fs.existsSync(filePath)) {
       try {
         fs.unlinkSync(filePath);
-        console.log('Cleared stale lock file:', file, 'for', shopDomain);
+        console.log('Cleared', file, 'for', shopDomain);
       } catch (err) {
-        console.error('Failed to clear lock file:', file, err.message);
+        console.error('Failed to clear', file, ':', err.message);
       }
     }
   }
