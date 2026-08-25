@@ -28,6 +28,25 @@ function clearStaleLocks(shopDomain) {
   }
 }
 
+async function createClientWithRetry(config, maxRetries = 5, delayMs = 4000) {
+  for (let attempt = 1; attempt <= maxRetries; attempt++) {
+    try {
+      return await wppconnect.create(config);
+    } catch (err) {
+      const isLockConflict = err.message && (
+        err.message.includes('profile appears to be in use') ||
+        err.message.includes('Failed to launch the browser process')
+      );
+      if (isLockConflict && attempt < maxRetries) {
+        console.log('Chromium lock conflict on attempt', attempt, '- likely old container still shutting down. Retrying in', delayMs, 'ms...');
+        await new Promise(resolve => setTimeout(resolve, delayMs));
+        continue;
+      }
+      throw err;
+    }
+  }
+}
+
 function getStatus(shopDomain) {
   const client = sessions.get(shopDomain);
   return { connected: !!client, phone: null };
@@ -54,7 +73,7 @@ async function startSession(shopDomain, onMessage) {
 
   try {
     let isSessionLogged = false;
-    const client = await wppconnect.create({
+    const client = await createClientWithRetry({
       session: shopDomain,
       folderNameToken: SESSIONS_DIR,
       catchQR: async (base64Qr) => {
