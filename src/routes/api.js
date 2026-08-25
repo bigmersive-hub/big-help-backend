@@ -108,6 +108,13 @@ router.get('/whatsapp/qr', async (req, res) => {
       return res.json(existing)
     }
 
+    if (whatsapp.isSessionStarting(shop)) {
+      // A session is already being established for this shop -
+      // just return current QR state instead of starting a new attempt
+      const current = whatsapp.getQR(shop)
+      return res.json(current)
+    }
+
     // Start session and wait up to 15 seconds for QR to generate
     await new Promise((resolve) => {
       whatsapp.startSession(shop, (phone, text) => {

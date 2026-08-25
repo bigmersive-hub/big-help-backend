@@ -230,6 +230,10 @@ function getQR(shopDomain) {
   return { status: 'not_started', qr: null };
 }
 
+function isSessionStarting(shopDomain) {
+  return startingSessions.has(shopDomain);
+}
+
 function formatPhone(phone) {
   let formatted = phone.replace(/\D/g, '');
   if (formatted.startsWith('0')) formatted = '92' + formatted.slice(1);
@@ -319,6 +323,7 @@ module.exports = {
   getStatus,
   startSession,
   getQR,
+  isSessionStarting,
   sendMessage,
   sendConfirmationPoll,
   disconnect,
