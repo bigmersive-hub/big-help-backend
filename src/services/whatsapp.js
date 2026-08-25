@@ -13,17 +13,29 @@ const pollTracking = new Map(); // messageId -> { shopDomain, orderId, phone, se
 if (!fs.existsSync(SESSIONS_DIR)) fs.mkdirSync(SESSIONS_DIR, { recursive: true });
 
 function clearStaleLocks(shopDomain) {
+  const os = require('os');
+  console.log('DIAGNOSTIC: clearStaleLocks called for', shopDomain, '- current hostname:', os.hostname());
+
   const sessionPath = path.join(SESSIONS_DIR, shopDomain);
   const lockFilePath = path.join(sessionPath, 'SingletonLock');
   const otherLockFiles = ['SingletonCookie', 'SingletonSocket'];
 
-  if (fs.existsSync(lockFilePath)) {
+  let lockExists = false;
+  try {
+    fs.lstatSync(lockFilePath);
+    lockExists = true;
+  } catch (err) {
+    lockExists = false;
+  }
+
+  if (lockExists) {
     try {
       const os = require('os');
       const currentHostname = os.hostname();
       const linkTarget = fs.readlinkSync(lockFilePath);
       // linkTarget looks like "<hostname>-<pid>"
       const lockHostname = linkTarget.split('-').slice(0, -1).join('-');
+      console.log('DIAGNOSTIC: SingletonLock raw target:', linkTarget, '| parsed lockHostname:', lockHostname);
 
       if (lockHostname !== currentHostname) {
         fs.unlinkSync(lockFilePath);
@@ -44,7 +56,15 @@ function clearStaleLocks(shopDomain) {
 
   for (const file of otherLockFiles) {
     const filePath = path.join(sessionPath, file);
-    if (fs.existsSync(filePath)) {
+    let fileExists = false;
+    try {
+      fs.lstatSync(filePath);
+      fileExists = true;
+    } catch (err) {
+      fileExists = false;
+    }
+
+    if (fileExists) {
       try {
         fs.unlinkSync(filePath);
         console.log('Cleared', file, 'for', shopDomain);
