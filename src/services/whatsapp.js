@@ -229,14 +229,24 @@ function getPollMessages() {
 }
 
 async function closeAllSessions() {
-  for (const [shopDomain, client] of sessions.entries()) {
+  const CLOSE_TIMEOUT_MS = 5000;
+
+  const closePromises = Array.from(sessions.entries()).map(async ([shopDomain, client]) => {
     try {
-      await client.close();
+      await Promise.race([
+        client.close(),
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error('close timeout')), CLOSE_TIMEOUT_MS)
+        )
+      ]);
       console.log('Closed session for', shopDomain);
     } catch (err) {
-      console.error('Error closing session for', shopDomain, ':', err.message);
+      console.error('Error closing session for', shopDomain, '(may have timed out):', err.message);
     }
-  }
+  });
+
+  await Promise.allSettled(closePromises);
+  console.log('closeAllSessions completed for', sessions.size, 'session(s)');
 }
 
 module.exports = {
