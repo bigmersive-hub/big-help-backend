@@ -63,7 +63,14 @@ router.get('/settings', async (req, res) => {
 router.post('/settings', async (req, res) => {
   try {
     const shopDomain = req.merchant.shop_domain;
-    const { message_template, no_response_hours } = req.body;
+    const {
+      message_template,
+      no_response_hours,
+      shipping_notification_enabled,
+      abandoned_cart_enabled,
+      offers_enabled,
+      back_in_stock_enabled,
+    } = req.body;
 
     if (message_template) {
       const requiredTokens = ['{{name}}', '{{order}}', '{{amount}}'];
@@ -79,15 +86,58 @@ router.post('/settings', async (req, res) => {
       `UPDATE merchant_settings
        SET message_template = COALESCE($1, message_template),
            no_response_hours = COALESCE($2, no_response_hours),
+           shipping_notification_enabled = COALESCE($3, shipping_notification_enabled),
+           abandoned_cart_enabled = COALESCE($4, abandoned_cart_enabled),
+           offers_enabled = COALESCE($5, offers_enabled),
+           back_in_stock_enabled = COALESCE($6, back_in_stock_enabled),
            updated_at = NOW()
-       WHERE shop_domain = $3
+       WHERE shop_domain = $7
        RETURNING *`,
-      [message_template, no_response_hours, shopDomain]
+      [
+        message_template,
+        no_response_hours,
+        shipping_notification_enabled,
+        abandoned_cart_enabled,
+        offers_enabled,
+        back_in_stock_enabled,
+        shopDomain,
+      ]
     );
 
     res.json(result.rows[0]);
   } catch (err) {
     console.error('Failed to update settings:', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+const AUTOMATION_COLUMNS = {
+  shipping: 'shipping_notification_enabled',
+  abandoned_cart: 'abandoned_cart_enabled',
+  offers: 'offers_enabled',
+  back_in_stock: 'back_in_stock_enabled',
+};
+
+router.post('/automations/toggle', async (req, res) => {
+  try {
+    const shopDomain = req.merchant.shop_domain;
+    const { automation, enabled } = req.body;
+
+    const column = AUTOMATION_COLUMNS[automation];
+    if (!column) {
+      return res.status(400).json({
+        error: `Invalid automation. Must be one of: ${Object.keys(AUTOMATION_COLUMNS).join(', ')}`,
+      });
+    }
+
+    const result = await db.query(
+      `UPDATE merchant_settings SET ${column} = $1, updated_at = NOW() WHERE shop_domain = $2 RETURNING *`,
+      [Boolean(enabled), shopDomain]
+    );
+
+    res.json(result.rows[0]);
+  } catch (err) {
+    console.error('Failed to toggle automation:', err);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
