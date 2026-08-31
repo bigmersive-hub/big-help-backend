@@ -1,8 +1,9 @@
 const db = require('../models/db');
 const whatsapp = require('../services/whatsapp');
+const queue = require('../../queue');
 
 async function processConfirmation(job) {
-  const { shopDomain, orderId, orderName, customerName, customerPhone, amount, itemsSummary, shippingAddress, shippingCity } = job.data;
+  const { shopDomain, orderId, orderName, customerName, customerPhone, amount, itemsSummary, shippingAddress, shippingCity, delayApplied } = job.data;
 
   try {
     const settingsResult = await db.query(
@@ -21,6 +22,17 @@ async function processConfirmation(job) {
 
     if (!settings.whatsapp_connected) {
       console.log('WhatsApp not connected for', shopDomain, ', skipping');
+      return;
+    }
+
+    const delayMinutes = settings.confirmation_delay_minutes || 0;
+
+    if (delayMinutes > 0 && !delayApplied) {
+      await queue.add(
+        { ...job.data, delayApplied: true },
+        { delay: delayMinutes * 60 * 1000 }
+      );
+      console.log('Delaying confirmation for order', orderName, 'by', delayMinutes, 'minute(s)');
       return;
     }
 

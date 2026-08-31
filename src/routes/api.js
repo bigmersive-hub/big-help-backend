@@ -66,6 +66,7 @@ router.post('/settings', async (req, res) => {
     const {
       message_template,
       no_response_hours,
+      confirmation_delay_minutes,
       shipping_notification_enabled,
       abandoned_cart_enabled,
       offers_enabled,
@@ -86,16 +87,18 @@ router.post('/settings', async (req, res) => {
       `UPDATE merchant_settings
        SET message_template = COALESCE($1, message_template),
            no_response_hours = COALESCE($2, no_response_hours),
-           shipping_notification_enabled = COALESCE($3, shipping_notification_enabled),
-           abandoned_cart_enabled = COALESCE($4, abandoned_cart_enabled),
-           offers_enabled = COALESCE($5, offers_enabled),
-           back_in_stock_enabled = COALESCE($6, back_in_stock_enabled),
+           confirmation_delay_minutes = COALESCE($3, confirmation_delay_minutes),
+           shipping_notification_enabled = COALESCE($4, shipping_notification_enabled),
+           abandoned_cart_enabled = COALESCE($5, abandoned_cart_enabled),
+           offers_enabled = COALESCE($6, offers_enabled),
+           back_in_stock_enabled = COALESCE($7, back_in_stock_enabled),
            updated_at = NOW()
-       WHERE shop_domain = $7
+       WHERE shop_domain = $8
        RETURNING *`,
       [
         message_template,
         no_response_hours,
+        confirmation_delay_minutes,
         shipping_notification_enabled,
         abandoned_cart_enabled,
         offers_enabled,
