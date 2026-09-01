@@ -53,6 +53,12 @@ async function processFulfillment(job) {
       return;
     }
 
+    const usage = await db.getCurrentUsage(shopDomain);
+    if (usage && usage.isOverLimit) {
+      console.log('Merchant', shopDomain, 'is over plan limit (', usage.used, '/', usage.limit, ') - skipping send');
+      return;
+    }
+
     const finalTrackingUrl = buildTrackingUrl(courier, trackingNumber, trackingUrl);
 
     const message = settings.shipping_message_template

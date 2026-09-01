@@ -129,6 +129,12 @@ function startAbandonedCartCron() {
             continue;
           }
 
+          const usage = await db.getCurrentUsage(row.shop_domain);
+          if (usage && usage.isOverLimit) {
+            console.log('Merchant', row.shop_domain, 'is over plan limit (', usage.used, '/', usage.limit, ') - skipping send');
+            continue;
+          }
+
           const message = row.abandoned_cart_template
             .replace('{{name}}', row.customer_name || '')
             .replace('{{items}}', row.items_summary || '')

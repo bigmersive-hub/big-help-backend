@@ -36,6 +36,12 @@ async function processConfirmation(job) {
       return;
     }
 
+    const usage = await db.getCurrentUsage(shopDomain);
+    if (usage && usage.isOverLimit) {
+      console.log('Merchant', shopDomain, 'is over plan limit (', usage.used, '/', usage.limit, ') - skipping send');
+      return;
+    }
+
     const message = settings.message_template
       .replace('{{name}}', customerName || '')
       .replace('{{order}}', orderName || '')

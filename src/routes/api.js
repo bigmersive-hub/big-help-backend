@@ -7,6 +7,22 @@ const router = express.Router();
 
 router.use(verifyShop);
 
+router.get('/plan-usage', async (req, res) => {
+  try {
+    const shopDomain = req.merchant.shop_domain;
+
+    const usage = await db.getCurrentUsage(shopDomain);
+    if (!usage) {
+      return res.status(404).json({ error: 'Merchant not found' });
+    }
+
+    res.json(usage);
+  } catch (err) {
+    console.error('Failed to load plan usage:', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
 router.get('/dashboard', async (req, res) => {
   try {
     const shopDomain = req.merchant.shop_domain;

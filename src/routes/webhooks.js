@@ -41,8 +41,13 @@ async function handleReply(shopDomain, phone, text) {
         : 'Your order has been cancelled. ❌ If you change your mind or face any issue, please let us know.'
 
       try {
-        await whatsapp.sendMessage(shopDomain, conf.customer_phone, replyText)
-        await db.recordMessageUsage(shopDomain, 'confirmation_reply')
+        const usage = await db.getCurrentUsage(shopDomain)
+        if (usage && usage.isOverLimit) {
+          console.log('Merchant', shopDomain, 'is over plan limit (', usage.used, '/', usage.limit, ') - skipping send')
+        } else {
+          await whatsapp.sendMessage(shopDomain, conf.customer_phone, replyText)
+          await db.recordMessageUsage(shopDomain, 'confirmation_reply')
+        }
       } catch (err) {
         console.error('Failed to send poll vote reply:', err.message)
       }
