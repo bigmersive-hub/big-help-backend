@@ -95,6 +95,8 @@ router.post('/settings', async (req, res) => {
       courier_name,
       shipping_notification_enabled,
       abandoned_cart_enabled,
+      abandoned_cart_hours,
+      abandoned_cart_template,
       offers_enabled,
       back_in_stock_enabled,
     } = req.body;
@@ -119,10 +121,12 @@ router.post('/settings', async (req, res) => {
            courier_name = COALESCE($6, courier_name),
            shipping_notification_enabled = COALESCE($7, shipping_notification_enabled),
            abandoned_cart_enabled = COALESCE($8, abandoned_cart_enabled),
-           offers_enabled = COALESCE($9, offers_enabled),
-           back_in_stock_enabled = COALESCE($10, back_in_stock_enabled),
+           abandoned_cart_hours = COALESCE($9, abandoned_cart_hours),
+           abandoned_cart_template = COALESCE($10, abandoned_cart_template),
+           offers_enabled = COALESCE($11, offers_enabled),
+           back_in_stock_enabled = COALESCE($12, back_in_stock_enabled),
            updated_at = NOW()
-       WHERE shop_domain = $11
+       WHERE shop_domain = $13
        RETURNING *`,
       [
         message_template,
@@ -133,6 +137,8 @@ router.post('/settings', async (req, res) => {
         courier_name,
         shipping_notification_enabled,
         abandoned_cart_enabled,
+        abandoned_cart_hours,
+        abandoned_cart_template,
         offers_enabled,
         back_in_stock_enabled,
         shopDomain,
