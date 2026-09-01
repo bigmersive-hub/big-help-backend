@@ -46,6 +46,8 @@ async function processConfirmation(job) {
 
     const result = await whatsapp.sendConfirmationPoll(shopDomain, customerPhone, orderId, message);
 
+    await db.recordMessageUsage(shopDomain, 'confirmation_poll');
+
     await db.query(
       `UPDATE confirmations
        SET wa_message_id = $1, wa_status = 'sent', wa_sent_at = NOW(), updated_at = NOW()

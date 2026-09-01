@@ -212,7 +212,19 @@ Koi sawal ho tou humein message karein! 💬'`);
   await query(`CREATE INDEX IF NOT EXISTS idx_usage_shop_date ON message_usage(shop_domain, sent_at)`);
 }
 
+async function recordMessageUsage(shopDomain, messageType) {
+  try {
+    await query(
+      'INSERT INTO message_usage (shop_domain, message_type) VALUES ($1, $2)',
+      [shopDomain, messageType]
+    );
+  } catch (err) {
+    console.error('Failed to record message usage:', err.message);
+  }
+}
+
 module.exports = {
   query,
   initDB,
+  recordMessageUsage,
 };

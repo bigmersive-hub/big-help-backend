@@ -42,6 +42,7 @@ async function handleReply(shopDomain, phone, text) {
 
       try {
         await whatsapp.sendMessage(shopDomain, conf.customer_phone, replyText)
+        await db.recordMessageUsage(shopDomain, 'confirmation_reply')
       } catch (err) {
         console.error('Failed to send poll vote reply:', err.message)
       }

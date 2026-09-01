@@ -65,6 +65,8 @@ async function processFulfillment(job) {
 
     await whatsapp.sendMessage(shopDomain, customerPhone, message);
 
+    await db.recordMessageUsage(shopDomain, 'shipping_notification');
+
     await db.query(
       `UPDATE shipping_notifications SET wa_status = 'sent' WHERE shop_domain = $1 AND order_id = $2`,
       [shopDomain, orderId]

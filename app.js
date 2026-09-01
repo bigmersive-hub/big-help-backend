@@ -136,6 +136,8 @@ function startAbandonedCartCron() {
 
           await whatsapp.sendMessage(row.shop_domain, row.customer_phone, message);
 
+          await db.recordMessageUsage(row.shop_domain, 'abandoned_cart_reminder');
+
           await db.query(
             `UPDATE abandoned_checkouts SET reminder_sent_at = NOW() WHERE id = $1`,
             [row.id]
