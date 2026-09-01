@@ -1,6 +1,6 @@
 const db = require('../models/db');
 const whatsapp = require('../services/whatsapp');
-const queue = require('../../queue');
+const { queue } = require('../../queue');
 
 async function processConfirmation(job) {
   const { shopDomain, orderId, orderName, customerName, customerPhone, amount, itemsSummary, shippingAddress, shippingCity, delayApplied } = job.data;

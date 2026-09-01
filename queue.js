@@ -10,4 +10,14 @@ confirmationQueue.on('completed', (job) => {
   console.log(`Job ${job.id} completed`);
 });
 
-module.exports = confirmationQueue;
+const fulfillmentQueue = new Queue('fulfillment-notifications', process.env.REDIS_URL);
+
+fulfillmentQueue.on('failed', (job, err) => {
+  console.error('Fulfillment job failed:', job.id, err.message);
+});
+
+fulfillmentQueue.on('completed', (job) => {
+  console.log('Fulfillment job done:', job.id);
+});
+
+module.exports = { queue: confirmationQueue, fulfillmentQueue };

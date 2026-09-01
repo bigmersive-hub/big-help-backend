@@ -23,14 +23,14 @@ async function tagOrder(shopDomain, orderId, tag, accessToken) {
   }
 }
 
-async function registerWebhook(shopDomain, accessToken, appUrl) {
+async function registerWebhook(shopDomain, accessToken, appUrl, topic = 'orders/create') {
   try {
     await axios.post(
       `https://${shopDomain}/admin/api/${API_VERSION}/webhooks.json`,
       {
         webhook: {
-          topic: 'orders/create',
-          address: `${appUrl}/webhooks/orders/create`,
+          topic,
+          address: `${appUrl}/webhooks/${topic}`,
           format: 'json',
         },
       },
@@ -41,7 +41,7 @@ async function registerWebhook(shopDomain, accessToken, appUrl) {
         },
       }
     );
-    console.log(`Registered orders/create webhook for ${shopDomain}`);
+    console.log(`Registered ${topic} webhook for ${shopDomain}`);
   } catch (err) {
     if (err.response && err.response.status === 422) {
       console.log('webhook already exists');

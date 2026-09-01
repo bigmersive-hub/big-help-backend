@@ -3,7 +3,7 @@ const crypto = require('crypto');
 const db = require('../models/db');
 const whatsapp = require('../services/whatsapp');
 const shopify = require('../services/shopify');
-const queue = require('../../queue');
+const { queue, fulfillmentQueue } = require('../../queue');
 
 const router = express.Router();
 
@@ -198,6 +198,98 @@ router.post('/orders/create', express.raw({ type: '*/*' }), async (req, res) => 
 
   } catch (err) {
     console.error('Failed to handle orders/create webhook:', err)
+  }
+})
+
+router.post('/orders/fulfilled', express.raw({ type: '*/*' }), async (req, res) => {
+  try {
+    // req.body must be a Buffer here
+    const rawBody = Buffer.isBuffer(req.body)
+      ? req.body
+      : Buffer.from(JSON.stringify(req.body))
+
+    const hmac = req.headers['x-shopify-hmac-sha256']
+    const secret = process.env.SHOPIFY_WEBHOOK_SECRET
+
+    if (!hmac || !secret) {
+      return res.status(401).json({ error: 'Unauthorized' })
+    }
+
+    const digest = crypto
+      .createHmac('sha256', secret)
+      .update(rawBody)
+      .digest('base64')
+
+    const digestBuffer = Buffer.from(digest)
+    const hmacBuffer = Buffer.from(hmac)
+
+    if (digestBuffer.length !== hmacBuffer.length ||
+        !crypto.timingSafeEqual(digestBuffer, hmacBuffer)) {
+      console.log('HMAC verification failed')
+      return res.status(401).json({ error: 'Unauthorized' })
+    }
+
+    // Respond immediately
+    res.status(200).send('ok')
+
+    // Process after response
+    const order = JSON.parse(rawBody.toString())
+    const shopDomain = req.headers['x-shopify-shop-domain']
+
+    console.log('Fulfillment webhook received for order:', order.name, 'shop:', shopDomain)
+
+    const fulfillment = order.fulfillments && order.fulfillments[0]
+    if (!fulfillment) {
+      console.log('No fulfillment data for order:', order.name)
+      return
+    }
+
+    const trackingNumber = fulfillment.tracking_number
+    const trackingCompany = fulfillment.tracking_company
+    const trackingUrl = fulfillment.tracking_url
+
+    if (!trackingNumber && !trackingUrl) {
+      console.log('No tracking info for order:', order.name)
+      return
+    }
+
+    const customerPhone = order.shipping_address?.phone ||
+                          order.billing_address?.phone ||
+                          order.customer?.phone
+
+    if (!customerPhone) {
+      console.log('No phone number for order:', order.name)
+      return
+    }
+
+    const customerName = order.shipping_address?.name ||
+                         (order.customer
+                           ? (order.customer.first_name + ' ' + order.customer.last_name).trim()
+                           : 'Customer')
+
+    await db.query(
+      `INSERT INTO shipping_notifications
+       (shop_domain, order_id, order_name, customer_phone, courier, tracking_number)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       ON CONFLICT (shop_domain, order_id) DO NOTHING`,
+      [shopDomain, String(order.id), order.name, customerPhone, trackingCompany, trackingNumber]
+    )
+
+    await fulfillmentQueue.add({
+      shopDomain,
+      orderId: String(order.id),
+      orderName: order.name,
+      customerName,
+      customerPhone,
+      courier: trackingCompany,
+      trackingNumber,
+      trackingUrl
+    })
+
+    console.log('Fulfillment notification queued for order:', order.name, customerPhone)
+
+  } catch (err) {
+    console.error('Failed to handle orders/fulfilled webhook:', err)
   }
 })
 

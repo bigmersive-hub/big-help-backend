@@ -101,10 +101,12 @@ db.initDB()
   .then(() => {
     startAllSessions();
 
-    const queue = require('./queue')
+    const { queue, fulfillmentQueue } = require('./queue')
     const processConfirmation = require('./src/jobs/confirmationJob')
+    const fulfillmentQueue_processor = require('./src/jobs/fulfillmentJob')
     queue.process(5, processConfirmation)
-    console.log('Queue processor started in main process')
+    fulfillmentQueue.process(5, fulfillmentQueue_processor)
+    console.log('Queue processors started in main process')
 
     startNoResponseCron();
     startPollFallbackCron();

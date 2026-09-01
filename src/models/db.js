@@ -114,6 +114,8 @@ Shukriya humein choose karne ke liye! 💚'`);
 
   await query(`ALTER TABLE merchant_settings ADD COLUMN IF NOT EXISTS confirmation_delay_minutes INTEGER DEFAULT 0`);
 
+  await query(`ALTER TABLE merchant_settings ADD COLUMN IF NOT EXISTS fulfillment_delay_minutes INTEGER DEFAULT 0`);
+
   await query(`ALTER TABLE merchant_settings ADD COLUMN IF NOT EXISTS abandoned_cart_enabled BOOLEAN DEFAULT false`);
   await query(`ALTER TABLE merchant_settings ADD COLUMN IF NOT EXISTS abandoned_cart_hours INTEGER DEFAULT 1`);
   await query(`ALTER TABLE merchant_settings ADD COLUMN IF NOT EXISTS abandoned_cart_template TEXT DEFAULT 'Salam *{{name}}*! 👋

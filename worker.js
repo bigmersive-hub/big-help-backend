@@ -1,7 +1,8 @@
 require('dotenv').config();
 
-const queue = require('./queue');
+const { queue, fulfillmentQueue } = require('./queue');
 const processConfirmation = require('./src/jobs/confirmationJob');
+const fulfillmentQueue_processor = require('./src/jobs/fulfillmentJob');
 const db = require('./src/models/db')
 const whatsapp = require('./src/services/whatsapp')
 const { handleReply } = require('./src/routes/webhooks')
@@ -13,6 +14,7 @@ async function startWorker() {
   })
   console.log('Big Help worker running...')
   queue.process(5, processConfirmation)
+  fulfillmentQueue.process(5, fulfillmentQueue_processor)
 }
 
 startWorker().catch(err => {
