@@ -196,6 +196,17 @@ router.post('/orders/create', express.raw({ type: '*/*' }), async (req, res) => 
 
     console.log('Order queued for WhatsApp:', order.name, customerPhone)
 
+    if (order.checkout_id) {
+      try {
+        await db.query(
+          `UPDATE abandoned_checkouts SET recovered = true WHERE shop_domain = $1 AND checkout_id = $2`,
+          [shopDomain, String(order.checkout_id)]
+        )
+      } catch (err) {
+        console.error('Failed to mark checkout recovered for order:', order.name, err)
+      }
+    }
+
   } catch (err) {
     console.error('Failed to handle orders/create webhook:', err)
   }
@@ -290,6 +301,84 @@ router.post('/orders/fulfilled', express.raw({ type: '*/*' }), async (req, res) 
 
   } catch (err) {
     console.error('Failed to handle orders/fulfilled webhook:', err)
+  }
+})
+
+router.post('/checkouts/create', express.raw({ type: '*/*' }), async (req, res) => {
+  try {
+    // req.body must be a Buffer here
+    const rawBody = Buffer.isBuffer(req.body)
+      ? req.body
+      : Buffer.from(JSON.stringify(req.body))
+
+    const hmac = req.headers['x-shopify-hmac-sha256']
+    const secret = process.env.SHOPIFY_WEBHOOK_SECRET
+
+    if (!hmac || !secret) {
+      return res.status(401).json({ error: 'Unauthorized' })
+    }
+
+    const digest = crypto
+      .createHmac('sha256', secret)
+      .update(rawBody)
+      .digest('base64')
+
+    const digestBuffer = Buffer.from(digest)
+    const hmacBuffer = Buffer.from(hmac)
+
+    if (digestBuffer.length !== hmacBuffer.length ||
+        !crypto.timingSafeEqual(digestBuffer, hmacBuffer)) {
+      console.log('HMAC verification failed')
+      return res.status(401).json({ error: 'Unauthorized' })
+    }
+
+    // Respond immediately
+    res.status(200).send('ok')
+
+    // Process after response
+    const checkout = JSON.parse(rawBody.toString())
+    const shopDomain = req.headers['x-shopify-shop-domain']
+
+    console.log('Checkout webhook received:', checkout.id, 'shop:', shopDomain)
+
+    const hasMarketingConsent =
+      checkout.buyer_accepts_marketing === true ||
+      checkout.sms_marketing_consent?.state === 'subscribed'
+
+    if (!hasMarketingConsent) {
+      console.log('No marketing consent, skipping')
+      return
+    }
+
+    const customerPhone = checkout.phone || checkout.shipping_address?.phone
+
+    if (!customerPhone) {
+      console.log('No phone number for checkout:', checkout.id)
+      return
+    }
+
+    const customerName = checkout.shipping_address?.name || checkout.email
+
+    const lineItems = checkout.line_items || []
+    const itemsSummary = lineItems
+      .map(item => `${item.name} x ${item.quantity}`)
+      .join(', ')
+
+    const checkoutUrl = checkout.abandoned_checkout_url ||
+                        `https://${shopDomain}/${checkout.token ? `${checkout.token}` : ''}`
+
+    await db.query(
+      `INSERT INTO abandoned_checkouts
+       (shop_domain, checkout_id, customer_name, customer_phone, items_summary, checkout_url, total_price, marketing_consent)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       ON CONFLICT (shop_domain, checkout_id) DO NOTHING`,
+      [shopDomain, String(checkout.id), customerName, customerPhone, itemsSummary, checkoutUrl, checkout.total_price, true]
+    )
+
+    console.log('Abandoned checkout recorded:', checkout.id, customerPhone)
+
+  } catch (err) {
+    console.error('Failed to handle checkouts/create webhook:', err)
   }
 })
 

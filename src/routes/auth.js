@@ -121,6 +121,7 @@ router.get('/callback', async (req, res) => {
 
     await shopify.registerWebhook(shop, accessToken, process.env.APP_URL);
     await shopify.registerWebhook(shop, accessToken, process.env.APP_URL, 'orders/fulfilled');
+    await shopify.registerWebhook(shop, accessToken, process.env.APP_URL, 'checkouts/create');
 
     res.redirect(`https://${shop}/admin/apps/${process.env.SHOPIFY_CLIENT_ID}`);
   } catch (err) {
@@ -161,6 +162,7 @@ router.post('/register', async (req, res) => {
 
     await shopify.registerWebhook(shop, accessToken, process.env.APP_URL);
     await shopify.registerWebhook(shop, accessToken, process.env.APP_URL, 'orders/fulfilled');
+    await shopify.registerWebhook(shop, accessToken, process.env.APP_URL, 'checkouts/create');
 
     res.json({ success: true });
   } catch (err) {

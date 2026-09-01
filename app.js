@@ -97,6 +97,59 @@ function startPollFallbackCron() {
   }, 2 * 60 * 1000); // check every 2 minutes
 }
 
+function startAbandonedCartCron() {
+  setInterval(async () => {
+    try {
+      const whatsapp = require('./src/services/whatsapp');
+
+      const result = await db.query(
+        `SELECT ac.*, ms.abandoned_cart_hours, ms.abandoned_cart_template, m.access_token
+         FROM abandoned_checkouts ac
+         JOIN merchant_settings ms ON ms.shop_domain = ac.shop_domain
+         JOIN merchants m ON m.shop_domain = ac.shop_domain
+         WHERE ac.recovered = false
+         AND ac.reminder_sent_at IS NULL
+         AND ms.abandoned_cart_enabled = true
+         AND ac.abandoned_at < NOW() - (ms.abandoned_cart_hours || ' hours')::INTERVAL`
+      );
+
+      for (const row of result.rows) {
+        try {
+          const freshResult = await db.query(
+            `SELECT recovered, reminder_sent_at FROM abandoned_checkouts WHERE id = $1`,
+            [row.id]
+          );
+          const fresh = freshResult.rows[0];
+          if (!fresh || fresh.recovered || fresh.reminder_sent_at) {
+            continue;
+          }
+
+          const status = whatsapp.getStatus(row.shop_domain);
+          if (!status.connected) {
+            continue;
+          }
+
+          const message = row.abandoned_cart_template
+            .replace('{{name}}', row.customer_name || '')
+            .replace('{{items}}', row.items_summary || '')
+            .replace('{{checkout_url}}', row.checkout_url || '');
+
+          await whatsapp.sendMessage(row.shop_domain, row.customer_phone, message);
+
+          await db.query(
+            `UPDATE abandoned_checkouts SET reminder_sent_at = NOW() WHERE id = $1`,
+            [row.id]
+          );
+        } catch (err) {
+          console.error('Failed to send abandoned cart reminder', row.id, err);
+        }
+      }
+    } catch (err) {
+      console.error('Failed to run abandoned cart cron:', err);
+    }
+  }, 15 * 60 * 1000);
+}
+
 db.initDB()
   .then(() => {
     startAllSessions();
@@ -110,6 +163,7 @@ db.initDB()
 
     startNoResponseCron();
     startPollFallbackCron();
+    startAbandonedCartCron();
     app.listen(PORT, () => console.log('Big Help running on port', PORT));
   })
   .catch((err) => {
