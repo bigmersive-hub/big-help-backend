@@ -1,11 +1,27 @@
 const express = require('express');
 const db = require('../models/db');
 const whatsapp = require('../services/whatsapp');
+const shopify = require('../services/shopify');
 const verifyShop = require('../middleware/verifyShop');
 
 const router = express.Router();
 
 router.use(verifyShop);
+
+router.post('/billing/upgrade', async (req, res) => {
+  try {
+    const shopDomain = req.merchant.shop_domain;
+    const accessToken = req.merchant.access_token;
+    const { plan } = req.body;
+
+    const result = await shopify.createSubscription(shopDomain, accessToken, plan, process.env.APP_URL);
+
+    res.json({ confirmationUrl: result.confirmationUrl });
+  } catch (err) {
+    console.error('Failed to create subscription:', err);
+    res.status(500).json({ error: err.message || 'Internal server error' });
+  }
+});
 
 router.get('/plan-usage', async (req, res) => {
   try {

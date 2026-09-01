@@ -171,4 +171,24 @@ router.post('/register', async (req, res) => {
   }
 });
 
+router.get('/billing/callback', async (req, res) => {
+  try {
+    const { shop, plan } = req.query;
+
+    if (!shop || !plan) {
+      return res.status(400).send('Missing required parameters');
+    }
+
+    await db.query(
+      `UPDATE merchants SET plan = $1, current_period_start = NOW() WHERE shop_domain = $2`,
+      [plan, shop]
+    );
+
+    res.redirect(`https://${shop}/admin/apps/${process.env.SHOPIFY_CLIENT_ID}/app/plans`);
+  } catch (err) {
+    console.error('Failed to handle billing callback:', err);
+    res.status(500).send('Internal server error');
+  }
+});
+
 module.exports = router;

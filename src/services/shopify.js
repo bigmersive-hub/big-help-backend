@@ -66,8 +66,71 @@ async function getShop(shopDomain, accessToken) {
   return res.data.shop;
 }
 
+async function createSubscription(shopDomain, accessToken, plan, appUrl) {
+  const planDetails = {
+    starter: { name: 'Big Help Starter', amount: '10.00' },
+    ultimate: { name: 'Big Help Ultimate', amount: '29.00' }
+  };
+
+  const details = planDetails[plan];
+  if (!details) throw new Error('Invalid plan: ' + plan);
+
+  const mutation = `
+    mutation AppSubscriptionCreate($name: String!, $lineItems: [AppSubscriptionLineItemInput!]!, $returnUrl: URL!, $trialDays: Int, $test: Boolean) {
+      appSubscriptionCreate(
+        name: $name
+        lineItems: $lineItems
+        returnUrl: $returnUrl
+        trialDays: $trialDays
+        test: $test
+      ) {
+        appSubscription {
+          id
+        }
+        confirmationUrl
+        userErrors {
+          field
+          message
+        }
+      }
+    }
+  `;
+
+  const variables = {
+    name: details.name,
+    lineItems: [{
+      plan: {
+        appRecurringPricingDetails: {
+          price: { amount: details.amount, currencyCode: 'USD' },
+          interval: 'EVERY_30_DAYS'
+        }
+      }
+    }],
+    returnUrl: `${appUrl}/auth/billing/callback?plan=${plan}&shop=${encodeURIComponent(shopDomain)}`,
+    trialDays: 7,
+    test: process.env.BILLING_TEST_MODE === 'true'
+  };
+
+  const response = await axios.post(
+    `https://${shopDomain}/admin/api/${API_VERSION}/graphql.json`,
+    { query: mutation, variables },
+    { headers: { 'X-Shopify-Access-Token': accessToken, 'Content-Type': 'application/json' } }
+  );
+
+  const result = response.data.data.appSubscriptionCreate;
+  if (result.userErrors && result.userErrors.length > 0) {
+    throw new Error('Billing error: ' + JSON.stringify(result.userErrors));
+  }
+
+  return {
+    confirmationUrl: result.confirmationUrl,
+    subscriptionId: result.appSubscription.id
+  };
+}
+
 module.exports = {
   tagOrder,
   registerWebhook,
   getShop,
+  createSubscription,
 };
