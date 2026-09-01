@@ -20,6 +20,10 @@ async function initDB() {
     )
   `);
 
+  await query(`ALTER TABLE merchants ADD COLUMN IF NOT EXISTS plan VARCHAR(20) DEFAULT 'free'`);
+  await query(`ALTER TABLE merchants ADD COLUMN IF NOT EXISTS shopify_charge_id VARCHAR(255)`);
+  await query(`ALTER TABLE merchants ADD COLUMN IF NOT EXISTS current_period_start TIMESTAMP DEFAULT NOW()`);
+
   await query(`
     CREATE TABLE IF NOT EXISTS merchant_settings (
       id SERIAL PRIMARY KEY,
@@ -195,6 +199,17 @@ Koi sawal ho tou humein message karein! 💬'`);
   await query(`CREATE INDEX IF NOT EXISTS idx_abandoned_shop ON abandoned_checkouts(shop_domain)`);
   await query(`CREATE INDEX IF NOT EXISTS idx_abandoned_reminder ON abandoned_checkouts(reminder_sent_at)`);
   await query(`CREATE INDEX IF NOT EXISTS idx_stock_shop ON stock_alert_subscriptions(shop_domain)`);
+
+  await query(`
+    CREATE TABLE IF NOT EXISTS message_usage (
+      id SERIAL PRIMARY KEY,
+      shop_domain VARCHAR(255) NOT NULL,
+      message_type VARCHAR(50) NOT NULL,
+      sent_at TIMESTAMP DEFAULT NOW()
+    )
+  `);
+
+  await query(`CREATE INDEX IF NOT EXISTS idx_usage_shop_date ON message_usage(shop_domain, sent_at)`);
 }
 
 module.exports = {
