@@ -10,6 +10,7 @@ router.use(verifyShop);
 router.get('/dashboard', async (req, res) => {
   try {
     const shopDomain = req.merchant.shop_domain;
+    const { status, from, to } = req.query;
 
     const todayStatsResult = await db.query(
       `SELECT
@@ -23,12 +24,34 @@ router.get('/dashboard', async (req, res) => {
       [shopDomain]
     );
 
+    const conditions = ['shop_domain = $1'];
+    const params = [shopDomain];
+
+    if (status) {
+      params.push(status);
+      conditions.push(`final_status = $${params.length}`);
+    }
+
+    if (from) {
+      params.push(from);
+      conditions.push(`created_at >= $${params.length}::date`);
+    }
+
+    if (to) {
+      params.push(to);
+      conditions.push(`created_at < ($${params.length}::date + INTERVAL '1 day')`);
+    }
+
+    if (!from && !to) {
+      conditions.push(`created_at >= CURRENT_DATE - INTERVAL '7 days'`);
+    }
+
     const recentResult = await db.query(
       `SELECT * FROM confirmations
-       WHERE shop_domain = $1
+       WHERE ${conditions.join(' AND ')}
        ORDER BY created_at DESC
        LIMIT 50`,
-      [shopDomain]
+      params
     );
 
     const whatsappStatus = whatsapp.getStatus(shopDomain);
