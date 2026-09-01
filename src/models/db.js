@@ -223,8 +223,43 @@ async function recordMessageUsage(shopDomain, messageType) {
   }
 }
 
+const PLAN_LIMITS = {
+  free: 300,
+  starter: 5000,
+  ultimate: Infinity
+};
+
+async function getCurrentUsage(shopDomain) {
+  const merchantResult = await query(
+    'SELECT plan, current_period_start FROM merchants WHERE shop_domain = $1',
+    [shopDomain]
+  );
+  if (!merchantResult.rows.length) return null;
+
+  const { plan, current_period_start } = merchantResult.rows[0];
+
+  const usageResult = await query(
+    'SELECT COUNT(*) as count FROM message_usage WHERE shop_domain = $1 AND sent_at >= $2',
+    [shopDomain, current_period_start]
+  );
+
+  const used = parseInt(usageResult.rows[0].count, 10);
+  const limit = PLAN_LIMITS[plan] || PLAN_LIMITS.free;
+
+  return {
+    plan,
+    used,
+    limit: limit === Infinity ? null : limit,
+    remaining: limit === Infinity ? null : Math.max(0, limit - used),
+    isOverLimit: limit !== Infinity && used >= limit,
+    periodStart: current_period_start
+  };
+}
+
 module.exports = {
   query,
   initDB,
   recordMessageUsage,
+  PLAN_LIMITS,
+  getCurrentUsage,
 };
