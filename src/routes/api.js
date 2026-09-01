@@ -23,6 +23,90 @@ router.post('/billing/upgrade', async (req, res) => {
   }
 });
 
+router.get('/analytics', async (req, res) => {
+  try {
+    const shopDomain = req.merchant.shop_domain;
+
+    const to = req.query.to || new Date().toISOString().slice(0, 10);
+    const toDate = new Date(`${to}T00:00:00Z`);
+    const defaultFromDate = new Date(toDate);
+    defaultFromDate.setUTCDate(defaultFromDate.getUTCDate() - 29);
+    const from = req.query.from || defaultFromDate.toISOString().slice(0, 10);
+
+    const totalResult = await db.query(
+      `SELECT COUNT(*) AS count
+       FROM message_usage
+       WHERE shop_domain = $1
+       AND sent_at >= $2::date
+       AND sent_at < ($3::date + INTERVAL '1 day')`,
+      [shopDomain, from, to]
+    );
+    const totalMessages = parseInt(totalResult.rows[0].count, 10);
+
+    const typeResult = await db.query(
+      `SELECT message_type, COUNT(*) AS count
+       FROM message_usage
+       WHERE shop_domain = $1
+       AND sent_at >= $2::date
+       AND sent_at < ($3::date + INTERVAL '1 day')
+       GROUP BY message_type`,
+      [shopDomain, from, to]
+    );
+
+    const KNOWN_MESSAGE_TYPES = [
+      'confirmation_poll',
+      'confirmation_reply',
+      'shipping_notification',
+      'abandoned_cart_reminder',
+    ];
+
+    const typeCounts = {};
+    for (const row of typeResult.rows) {
+      typeCounts[row.message_type] = parseInt(row.count, 10);
+    }
+
+    const messageTypeBreakdown = KNOWN_MESSAGE_TYPES.map((type) => {
+      const count = typeCounts[type] || 0;
+      const percentage = totalMessages > 0 ? Math.round((count / totalMessages) * 100) : 0;
+      return { type, count, percentage };
+    });
+
+    const trendResult = await db.query(
+      `SELECT
+        to_char(d::date, 'YYYY-MM-DD') AS date,
+        COALESCE(mu.count, 0)::int AS count
+       FROM generate_series($2::date, $3::date, '1 day'::interval) AS d
+       LEFT JOIN (
+         SELECT DATE(sent_at) AS day, COUNT(*) AS count
+         FROM message_usage
+         WHERE shop_domain = $1
+         AND sent_at >= $2::date
+         AND sent_at < ($3::date + INTERVAL '1 day')
+         GROUP BY DATE(sent_at)
+       ) mu ON mu.day = d::date
+       ORDER BY d`,
+      [shopDomain, from, to]
+    );
+
+    const dailyTrend = trendResult.rows.map((row) => ({
+      date: row.date,
+      count: row.count,
+    }));
+
+    const daysWithActivity = dailyTrend.filter((day) => day.count > 0).length;
+
+    res.json({
+      totalMessages,
+      messageTypeBreakdown,
+      dailyTrend,
+      daysWithActivity,
+    });
+  } catch (err) {
+    console.error('Failed to load analytics:', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
 router.get('/plan-usage', async (req, res) => {
   try {
     const shopDomain = req.merchant.shop_domain;
