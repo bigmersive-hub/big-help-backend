@@ -27,7 +27,7 @@ async function handleReply(shopDomain, phone, text) {
       if (!rows.length) return
 
       const conf = rows[0]
-      const tag = isConfirm ? 'Confirmed' : 'Cancelled'
+      const tag = isConfirm ? '✅ Order Confirmed' : '❌ Order Canceled'
       const status = isConfirm ? 'confirmed' : 'cancelled'
 
       await db.query(
@@ -86,7 +86,7 @@ async function handleReply(shopDomain, phone, text) {
       return;
     }
 
-    const tag = outcome === 'confirmed' ? 'Confirmed' : 'Cancelled';
+    const tag = outcome === 'confirmed' ? '✅ Order Confirmed' : '❌ Order Canceled';
 
     await db.query(
       `UPDATE confirmations

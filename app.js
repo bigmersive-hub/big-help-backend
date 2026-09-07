@@ -55,7 +55,7 @@ function startNoResponseCron() {
             `UPDATE confirmations SET final_status = 'no_response', updated_at = NOW() WHERE id = $1`,
             [row.id]
           );
-          await shopify.tagOrder(row.shop_domain, row.order_id, 'No Response', row.access_token);
+          await shopify.tagOrder(row.shop_domain, row.order_id, '⚠️ No Response', row.access_token);
         } catch (err) {
           console.error('Failed to process no-response confirmation', row.id, err);
         }

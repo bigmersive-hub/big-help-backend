@@ -1,9 +1,12 @@
 const db = require('../models/db');
 const whatsapp = require('../services/whatsapp');
+const shopify = require('../services/shopify');
 const { queue } = require('../../queue');
 
 async function processConfirmation(job) {
   const { shopDomain, orderId, orderName, customerName, customerPhone, amount, itemsSummary, shippingAddress, shippingCity, delayApplied } = job.data;
+
+  let settings;
 
   try {
     const settingsResult = await db.query(
@@ -14,7 +17,7 @@ async function processConfirmation(job) {
       [shopDomain]
     );
 
-    const settings = settingsResult.rows[0];
+    settings = settingsResult.rows[0];
     if (!settings) {
       console.log('No merchant found for', shopDomain);
       return;
@@ -22,6 +25,7 @@ async function processConfirmation(job) {
 
     if (!settings.whatsapp_connected) {
       console.log('WhatsApp not connected for', shopDomain, ', skipping');
+      await shopify.tagOrder(shopDomain, orderId, '⚠️ NO WhatsApp', settings.access_token);
       return;
     }
 
@@ -39,6 +43,7 @@ async function processConfirmation(job) {
     const usage = await db.getCurrentUsage(shopDomain);
     if (usage && usage.isOverLimit) {
       console.log('Merchant', shopDomain, 'is over plan limit (', usage.used, '/', usage.limit, ') - skipping send');
+      await shopify.tagOrder(shopDomain, orderId, '⚠️ NO WhatsApp', settings.access_token);
       return;
     }
 
@@ -54,6 +59,8 @@ async function processConfirmation(job) {
 
     await db.recordMessageUsage(shopDomain, 'confirmation_poll');
 
+    await shopify.tagOrder(shopDomain, orderId, '⚠️ Confirmation Pending', settings.access_token);
+
     await db.query(
       `UPDATE confirmations
        SET wa_message_id = $1, wa_status = 'sent', wa_sent_at = NOW(), updated_at = NOW()
@@ -64,6 +71,11 @@ async function processConfirmation(job) {
     console.log('WhatsApp sent for order ' + orderName + ' to ' + customerPhone);
   } catch (err) {
     console.error('Failed to process confirmation job:', err);
+    try {
+      await shopify.tagOrder(shopDomain, orderId, '⚠️ NO WhatsApp', settings?.access_token);
+    } catch (tagErr) {
+      console.error('Failed to tag order as NO WhatsApp after send failure:', tagErr.message);
+    }
     throw err;
   }
 }
