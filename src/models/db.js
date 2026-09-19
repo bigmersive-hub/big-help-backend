@@ -23,6 +23,7 @@ async function initDB() {
   await query(`ALTER TABLE merchants ADD COLUMN IF NOT EXISTS plan VARCHAR(20) DEFAULT 'free'`);
   await query(`ALTER TABLE merchants ADD COLUMN IF NOT EXISTS shopify_charge_id VARCHAR(255)`);
   await query(`ALTER TABLE merchants ADD COLUMN IF NOT EXISTS current_period_start TIMESTAMP DEFAULT NOW()`);
+  await query(`ALTER TABLE merchants ADD COLUMN IF NOT EXISTS plan_manually_set BOOLEAN DEFAULT false`);
 
   await query(`
     CREATE TABLE IF NOT EXISTS merchant_settings (

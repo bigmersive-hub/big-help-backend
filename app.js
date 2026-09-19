@@ -8,6 +8,7 @@ const db = require('./src/models/db');
 const { router: webhooksRouter, startAllSessions } = require('./src/routes/webhooks');
 const authRouter = require('./src/routes/auth');
 const apiRouter = require('./src/routes/api');
+const adminRouter = require('./src/routes/admin');
 const shopify = require('./src/services/shopify');
 
 const app = express();
@@ -26,6 +27,7 @@ app.use((req, res, next) => {
 app.use('/webhooks', webhooksRouter);
 app.use('/auth', authRouter);
 app.use('/api', apiRouter);
+app.use('/admin', adminRouter);
 
 app.get('/health', (req, res) => {
   res.json({ status: 'ok', version: '1.0.0', timestamp: new Date() });

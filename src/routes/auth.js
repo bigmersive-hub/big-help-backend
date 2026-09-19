@@ -34,7 +34,7 @@ router.get('/', (req, res) => {
     pendingStates.set(state, Date.now() + STATE_TTL_MS);
 
     const redirectUri = `${process.env.APP_URL}/auth/callback`;
-    const scopes = 'write_orders,read_orders';
+    const scopes = 'write_orders,read_orders,read_customers';
 
     const installUrl =
       `https://${shop}/admin/oauth/authorize` +
