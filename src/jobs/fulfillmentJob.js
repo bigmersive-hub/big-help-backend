@@ -1,6 +1,6 @@
 const db = require('../models/db');
 const whatsapp = require('../services/whatsapp');
-const { fulfillmentQueue } = require('../../queue');
+const { fulfillmentQueue, voiceNoteQueue } = require('../../queue');
 
 const TRACKING_URL_BUILDERS = {
   leopards: (trackingNumber) => `https://leopardscourier.com/leopards-track-and-trace/?tracking_no=${trackingNumber}`,
@@ -77,6 +77,16 @@ async function processFulfillment(job) {
       `UPDATE shipping_notifications SET wa_status = 'sent' WHERE shop_domain = $1 AND order_id = $2`,
       [shopDomain, orderId]
     );
+
+    try {
+      const delayMs = (settings.voice_note_delivery_days_after_dispatch || 2) * 24 * 60 * 60 * 1000;
+      await voiceNoteQueue.add(
+        { shopDomain, orderId, orderName, customerPhone, slot: 'delivery' },
+        { delay: delayMs }
+      );
+    } catch (err) {
+      console.error('Failed to queue delivery voice note:', err.message);
+    }
 
     console.log('Fulfillment WhatsApp sent for order ' + orderName + ' to ' + customerPhone);
   } catch (err) {

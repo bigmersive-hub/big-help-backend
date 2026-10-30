@@ -249,6 +249,19 @@ async function sendMessage(shopDomain, phone, text) {
   return { messageId: result.id || result._serialized };
 }
 
+async function sendVoiceNote(shopDomain, phone, filePath) {
+  const client = sessions.get(shopDomain);
+  if (!client) throw new Error('WhatsApp not connected for ' + shopDomain);
+
+  if (!fs.existsSync(filePath)) {
+    throw new Error('Voice note file not found: ' + filePath);
+  }
+
+  const formattedPhone = formatPhone(phone);
+  const result = await client.sendPtt(formattedPhone, filePath);
+  return { messageId: result.id || result._serialized };
+}
+
 async function sendConfirmationPoll(shopDomain, phone, orderId, questionText) {
   const client = sessions.get(shopDomain);
   if (!client) throw new Error('WhatsApp not connected for ' + shopDomain);
@@ -325,6 +338,7 @@ module.exports = {
   getQR,
   isSessionStarting,
   sendMessage,
+  sendVoiceNote,
   sendConfirmationPoll,
   disconnect,
   restoreAllSessions,

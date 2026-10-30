@@ -1,6 +1,6 @@
 [phases.setup]
-nixPkgs = ["nodejs_22", "chromium"]
-cmds = ["ln -sf $(which chromium) /usr/bin/chromium"]
+nixPkgs = ["nodejs_22", "chromium", "ffmpeg"]
+cmds = ["ln -sf $(which chromium) /usr/bin/chromium", "ln -sf $(which ffmpeg) /usr/bin/ffmpeg"]
 
 [start]
 cmd = "node app.js"

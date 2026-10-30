@@ -20,4 +20,14 @@ fulfillmentQueue.on('completed', (job) => {
   console.log('Fulfillment job done:', job.id);
 });
 
-module.exports = { queue: confirmationQueue, fulfillmentQueue };
+const voiceNoteQueue = new Queue('voice-notes', process.env.REDIS_URL);
+
+voiceNoteQueue.on('failed', (job, err) => {
+  console.error('Voice note job failed:', job.id, err.message);
+});
+
+voiceNoteQueue.on('completed', (job) => {
+  console.log('Voice note job done:', job.id);
+});
+
+module.exports = { queue: confirmationQueue, fulfillmentQueue, voiceNoteQueue };

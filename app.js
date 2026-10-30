@@ -164,11 +164,13 @@ db.initDB()
   .then(() => {
     startAllSessions();
 
-    const { queue, fulfillmentQueue } = require('./queue')
+    const { queue, fulfillmentQueue, voiceNoteQueue } = require('./queue')
     const processConfirmation = require('./src/jobs/confirmationJob')
     const fulfillmentQueue_processor = require('./src/jobs/fulfillmentJob')
+    const processVoiceNote = require('./src/jobs/voiceNoteJob')
     queue.process(5, processConfirmation)
     fulfillmentQueue.process(5, fulfillmentQueue_processor)
+    voiceNoteQueue.process(3, processVoiceNote)
     console.log('Queue processors started in main process')
 
     startNoResponseCron();

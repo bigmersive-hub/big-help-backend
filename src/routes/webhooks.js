@@ -3,7 +3,7 @@ const crypto = require('crypto');
 const db = require('../models/db');
 const whatsapp = require('../services/whatsapp');
 const shopify = require('../services/shopify');
-const { queue, fulfillmentQueue } = require('../../queue');
+const { queue, fulfillmentQueue, voiceNoteQueue } = require('../../queue');
 
 const router = express.Router();
 
@@ -17,8 +17,9 @@ async function handleReply(shopDomain, phone, text) {
       const isConfirm = text === 'YES'
 
       const { rows } = await db.query(
-        `SELECT c.*, m.access_token FROM confirmations c
+        `SELECT c.*, m.access_token, ms.voice_note_confirmation_delay_minutes FROM confirmations c
          JOIN merchants m ON m.shop_domain = c.shop_domain
+         JOIN merchant_settings ms ON ms.shop_domain = c.shop_domain
          WHERE c.shop_domain = $1 AND c.order_id = $2 AND c.final_status = 'pending'
          LIMIT 1`,
         [shopDomain, orderId]
@@ -50,6 +51,18 @@ async function handleReply(shopDomain, phone, text) {
         }
       } catch (err) {
         console.error('Failed to send poll vote reply:', err.message)
+      }
+
+      if (isConfirm) {
+        try {
+          const delayMs = (conf.voice_note_confirmation_delay_minutes || 5) * 60 * 1000
+          await voiceNoteQueue.add(
+            { shopDomain, orderId: conf.order_id, orderName: conf.order_name, customerPhone: conf.customer_phone, slot: 'confirmation' },
+            { delay: delayMs }
+          )
+        } catch (err) {
+          console.error('Failed to queue confirmation voice note:', err.message)
+        }
       }
 
       console.log('Order', conf.order_name, 'tagged via poll vote:', tag)

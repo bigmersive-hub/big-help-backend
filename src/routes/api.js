@@ -3,6 +3,26 @@ const db = require('../models/db');
 const whatsapp = require('../services/whatsapp');
 const shopify = require('../services/shopify');
 const verifyShop = require('../middleware/verifyShop');
+const multer = require('multer');
+const { execFile } = require('child_process');
+const fs = require('fs');
+const path = require('path');
+const AUDIO_DIR = '/app/audio';
+
+const VOICE_SLOTS = {
+  confirmation: { file: 'voice-note-confirmation.ogg', pathCol: 'voice_note_confirmation_path', enabledCol: 'voice_note_confirmation_enabled' },
+  delivery: { file: 'voice-note-delivery.ogg', pathCol: 'voice_note_delivery_path', enabledCol: 'voice_note_delivery_enabled' },
+};
+
+const upload = multer({
+  dest: '/tmp/voice-uploads/',
+  limits: { fileSize: 1 * 1024 * 1024 },
+  fileFilter: (req, file, cb) => {
+    const allowed = ['audio/mpeg', 'audio/mp4', 'audio/x-m4a', 'audio/wav', 'audio/wave', 'audio/x-wav', 'audio/ogg', 'audio/webm'];
+    if (allowed.includes(file.mimetype)) cb(null, true);
+    else cb(new Error('Unsupported format. Upload MP3, M4A, WAV, or OGG.'));
+  },
+});
 
 const router = express.Router();
 
@@ -58,6 +78,8 @@ router.get('/analytics', async (req, res) => {
       'confirmation_reply',
       'shipping_notification',
       'abandoned_cart_reminder',
+      'voice_note_confirmation',
+      'voice_note_delivery',
     ];
 
     const typeCounts = {};
@@ -215,6 +237,10 @@ router.post('/settings', async (req, res) => {
       abandoned_cart_template,
       offers_enabled,
       back_in_stock_enabled,
+      voice_note_confirmation_enabled,
+      voice_note_confirmation_delay_minutes,
+      voice_note_delivery_enabled,
+      voice_note_delivery_days_after_dispatch,
     } = req.body;
 
     if (message_template) {
@@ -241,8 +267,12 @@ router.post('/settings', async (req, res) => {
            abandoned_cart_template = COALESCE($10, abandoned_cart_template),
            offers_enabled = COALESCE($11, offers_enabled),
            back_in_stock_enabled = COALESCE($12, back_in_stock_enabled),
+           voice_note_confirmation_enabled = COALESCE($13, voice_note_confirmation_enabled),
+           voice_note_confirmation_delay_minutes = COALESCE($14, voice_note_confirmation_delay_minutes),
+           voice_note_delivery_enabled = COALESCE($15, voice_note_delivery_enabled),
+           voice_note_delivery_days_after_dispatch = COALESCE($16, voice_note_delivery_days_after_dispatch),
            updated_at = NOW()
-       WHERE shop_domain = $13
+       WHERE shop_domain = $17
        RETURNING *`,
       [
         message_template,
@@ -257,6 +287,10 @@ router.post('/settings', async (req, res) => {
         abandoned_cart_template,
         offers_enabled,
         back_in_stock_enabled,
+        voice_note_confirmation_enabled,
+        voice_note_confirmation_delay_minutes,
+        voice_note_delivery_enabled,
+        voice_note_delivery_days_after_dispatch,
         shopDomain,
       ]
     );
@@ -376,6 +410,134 @@ router.post('/whatsapp/disconnect', async (req, res) => {
     console.error('Failed to disconnect WhatsApp:', err);
     res.status(500).json({ error: 'Internal server error' });
   }
+});
+
+router.post('/voice-note/:slot/upload', upload.single('audio'), async (req, res) => {
+  const { slot } = req.params;
+  const slotConfig = VOICE_SLOTS[slot];
+
+  const cleanupTemp = () => {
+    if (req.file) fs.unlink(req.file.path, () => {});
+  };
+
+  if (!slotConfig) {
+    cleanupTemp();
+    return res.status(400).json({ error: `Invalid slot. Must be one of: ${Object.keys(VOICE_SLOTS).join(', ')}` });
+  }
+
+  if (!req.file) {
+    return res.status(400).json({ error: 'No audio file received' });
+  }
+
+  const shopDomain = req.merchant.shop_domain;
+  const shopDir = path.join(AUDIO_DIR, shopDomain);
+  const outputPath = path.join(shopDir, slotConfig.file);
+
+  try {
+    fs.mkdirSync(shopDir, { recursive: true });
+
+    await new Promise((resolve, reject) => {
+      execFile(
+        'ffmpeg',
+        ['-y', '-i', req.file.path, '-c:a', 'libopus', '-b:a', '32k', '-ar', '48000', '-ac', '1', '-t', '60', outputPath],
+        (error, stdout, stderr) => {
+          if (error) reject(new Error(stderr || error.message));
+          else resolve();
+        }
+      );
+    });
+
+    await db.query(
+      `UPDATE merchant_settings SET ${slotConfig.pathCol} = $1, updated_at = NOW() WHERE shop_domain = $2`,
+      [outputPath, shopDomain]
+    );
+
+    res.json({ success: true, slot, path: outputPath });
+  } catch (err) {
+    console.error(`Voice note conversion failed for slot "${slot}":`, err.message);
+    res.status(500).json({ error: 'Audio conversion failed' });
+  } finally {
+    cleanupTemp();
+  }
+});
+
+router.get('/voice-note', async (req, res) => {
+  try {
+    const shopDomain = req.merchant.shop_domain;
+
+    const result = await db.query(
+      `SELECT voice_note_confirmation_enabled, voice_note_confirmation_path, voice_note_confirmation_delay_minutes,
+              voice_note_delivery_enabled, voice_note_delivery_path, voice_note_delivery_days_after_dispatch
+       FROM merchant_settings WHERE shop_domain = $1`,
+      [shopDomain]
+    );
+
+    const settings = result.rows[0] || {};
+
+    res.json({
+      confirmation: {
+        exists: Boolean(settings.voice_note_confirmation_path && fs.existsSync(settings.voice_note_confirmation_path)),
+        enabled: Boolean(settings.voice_note_confirmation_enabled),
+        delayMinutes: settings.voice_note_confirmation_delay_minutes,
+      },
+      delivery: {
+        exists: Boolean(settings.voice_note_delivery_path && fs.existsSync(settings.voice_note_delivery_path)),
+        enabled: Boolean(settings.voice_note_delivery_enabled),
+        daysAfterDispatch: settings.voice_note_delivery_days_after_dispatch,
+      },
+    });
+  } catch (err) {
+    console.error('Failed to load voice note status:', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+router.delete('/voice-note/:slot', async (req, res) => {
+  try {
+    const { slot } = req.params;
+    const slotConfig = VOICE_SLOTS[slot];
+
+    if (!slotConfig) {
+      return res.status(400).json({ error: `Invalid slot. Must be one of: ${Object.keys(VOICE_SLOTS).join(', ')}` });
+    }
+
+    const shopDomain = req.merchant.shop_domain;
+
+    const existing = await db.query(
+      `SELECT ${slotConfig.pathCol} AS path FROM merchant_settings WHERE shop_domain = $1`,
+      [shopDomain]
+    );
+
+    const existingPath = existing.rows[0]?.path;
+    if (existingPath && fs.existsSync(existingPath)) {
+      fs.unlinkSync(existingPath);
+    }
+
+    await db.query(
+      `UPDATE merchant_settings SET ${slotConfig.pathCol} = NULL, ${slotConfig.enabledCol} = false, updated_at = NOW() WHERE shop_domain = $1`,
+      [shopDomain]
+    );
+
+    res.json({ success: true });
+  } catch (err) {
+    console.error('Failed to delete voice note:', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+router.use((err, req, res, next) => {
+  if (err instanceof multer.MulterError) {
+    if (err.code === 'LIMIT_FILE_SIZE') {
+      return res.status(400).json({ error: 'Audio file must be under 1MB.' });
+    }
+    return res.status(400).json({ error: err.message });
+  }
+
+  if (err) {
+    return res.status(400).json({ error: err.message });
+  }
+
+  next();
 });
 
 module.exports = router;

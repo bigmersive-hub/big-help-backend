@@ -54,6 +54,13 @@ Aapki support hamesha hamari priority hai! 💚',
     )
   `);
 
+  await query(`ALTER TABLE merchant_settings ADD COLUMN IF NOT EXISTS voice_note_confirmation_enabled BOOLEAN DEFAULT false`);
+  await query(`ALTER TABLE merchant_settings ADD COLUMN IF NOT EXISTS voice_note_confirmation_path TEXT`);
+  await query(`ALTER TABLE merchant_settings ADD COLUMN IF NOT EXISTS voice_note_confirmation_delay_minutes INTEGER DEFAULT 5`);
+  await query(`ALTER TABLE merchant_settings ADD COLUMN IF NOT EXISTS voice_note_delivery_enabled BOOLEAN DEFAULT false`);
+  await query(`ALTER TABLE merchant_settings ADD COLUMN IF NOT EXISTS voice_note_delivery_path TEXT`);
+  await query(`ALTER TABLE merchant_settings ADD COLUMN IF NOT EXISTS voice_note_delivery_days_after_dispatch INTEGER DEFAULT 2`);
+
   await query(`
     UPDATE merchant_settings
     SET message_template = 'Salam *{{name}}*! 🙏
