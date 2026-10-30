@@ -307,6 +307,8 @@ const AUTOMATION_COLUMNS = {
   abandoned_cart: 'abandoned_cart_enabled',
   offers: 'offers_enabled',
   back_in_stock: 'back_in_stock_enabled',
+  voice_note_confirmation: 'voice_note_confirmation_enabled',
+  voice_note_delivery: 'voice_note_delivery_enabled',
 };
 
 router.post('/automations/toggle', async (req, res) => {
@@ -488,6 +490,45 @@ router.get('/voice-note', async (req, res) => {
     });
   } catch (err) {
     console.error('Failed to load voice note status:', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+router.get('/voice-note/:slot/play', async (req, res) => {
+  const { slot } = req.params;
+  const slotConfig = VOICE_SLOTS[slot];
+
+  if (!slotConfig) {
+    return res.status(400).json({ error: `Invalid slot. Must be one of: ${Object.keys(VOICE_SLOTS).join(', ')}` });
+  }
+
+  try {
+    const shopDomain = req.merchant.shop_domain;
+
+    const result = await db.query(
+      `SELECT ${slotConfig.pathCol} AS path FROM merchant_settings WHERE shop_domain = $1`,
+      [shopDomain]
+    );
+
+    const filePath = result.rows[0]?.path;
+    if (!filePath || !fs.existsSync(filePath)) {
+      return res.status(404).json({ error: 'Voice note not found' });
+    }
+
+    res.set('Content-Type', 'audio/ogg');
+
+    const stream = fs.createReadStream(filePath);
+    stream.on('error', (err) => {
+      console.error('Voice note stream error:', err.message);
+      if (!res.headersSent) {
+        res.status(500).json({ error: 'Failed to stream voice note' });
+      } else {
+        res.end();
+      }
+    });
+    stream.pipe(res);
+  } catch (err) {
+    console.error('Failed to load voice note for playback:', err);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
