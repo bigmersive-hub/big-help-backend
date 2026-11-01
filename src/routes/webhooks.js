@@ -10,6 +10,99 @@ const router = express.Router();
 const CONFIRM_WORDS = ['yes', 'y', 'haan', 'ha', 'ok', 'okay', '1', 'confirm', 'done'];
 const CANCEL_WORDS = ['no', 'n', 'nahi', 'nhi', 'cancel', '2'];
 
+function verifyShopifyHmac(rawBody, hmacHeader) {
+  const secret = process.env.SHOPIFY_WEBHOOK_SECRET;
+
+  if (!hmacHeader || !secret) {
+    return false;
+  }
+
+  const digest = crypto
+    .createHmac('sha256', secret)
+    .update(rawBody)
+    .digest('base64');
+
+  const digestBuffer = Buffer.from(digest);
+  const hmacBuffer = Buffer.from(hmacHeader);
+
+  return (
+    digestBuffer.length === hmacBuffer.length &&
+    crypto.timingSafeEqual(digestBuffer, hmacBuffer)
+  );
+}
+
+async function processDataRequest(payload) {
+  const shopDomain = payload.shop_domain;
+  const customerPhone = payload.customer?.phone;
+
+  if (!shopDomain || !customerPhone) {
+    console.error('GDPR webhook received with missing shop_domain or customer phone - skipping');
+    return;
+  }
+
+  const [confirmationsResult, shippingResult, abandonedResult] = await Promise.all([
+    db.query('SELECT COUNT(*) AS count FROM confirmations WHERE shop_domain = $1 AND customer_phone = $2', [shopDomain, customerPhone]),
+    db.query('SELECT COUNT(*) AS count FROM shipping_notifications WHERE shop_domain = $1 AND customer_phone = $2', [shopDomain, customerPhone]),
+    db.query('SELECT COUNT(*) AS count FROM abandoned_checkouts WHERE shop_domain = $1 AND customer_phone = $2', [shopDomain, customerPhone]),
+  ]);
+
+  console.log('GDPR data request for shop', shopDomain, 'customer', customerPhone, '- found:', JSON.stringify({
+    confirmations: parseInt(confirmationsResult.rows[0].count, 10),
+    shipping: parseInt(shippingResult.rows[0].count, 10),
+    abandoned: parseInt(abandonedResult.rows[0].count, 10)
+  }));
+}
+
+async function processCustomersRedact(payload) {
+  const shopDomain = payload.shop_domain;
+  const customerPhone = payload.customer?.phone;
+
+  if (!shopDomain || !customerPhone) {
+    console.error('GDPR webhook received with missing shop_domain or customer phone - skipping');
+    return;
+  }
+
+  const [confirmationsResult, shippingResult, abandonedResult] = await Promise.all([
+    db.query('DELETE FROM confirmations WHERE shop_domain = $1 AND customer_phone = $2', [shopDomain, customerPhone]),
+    db.query('DELETE FROM shipping_notifications WHERE shop_domain = $1 AND customer_phone = $2', [shopDomain, customerPhone]),
+    db.query('DELETE FROM abandoned_checkouts WHERE shop_domain = $1 AND customer_phone = $2', [shopDomain, customerPhone]),
+  ]);
+
+  console.log('GDPR customer redact for shop', shopDomain, 'customer', customerPhone, '- deleted:', JSON.stringify({
+    confirmations: confirmationsResult.rowCount,
+    shipping: shippingResult.rowCount,
+    abandoned: abandonedResult.rowCount
+  }));
+}
+
+async function processShopRedact(payload) {
+  const shopDomain = payload.shop_domain;
+
+  if (!shopDomain) {
+    console.error('shop/redact received with missing shop_domain - skipping');
+    return;
+  }
+
+  const purged = {};
+
+  purged.confirmations = (await db.query('DELETE FROM confirmations WHERE shop_domain = $1', [shopDomain])).rowCount;
+  purged.shipping_notifications = (await db.query('DELETE FROM shipping_notifications WHERE shop_domain = $1', [shopDomain])).rowCount;
+  purged.abandoned_checkouts = (await db.query('DELETE FROM abandoned_checkouts WHERE shop_domain = $1', [shopDomain])).rowCount;
+  purged.broadcast_campaigns = (await db.query('DELETE FROM broadcast_campaigns WHERE shop_domain = $1', [shopDomain])).rowCount;
+  purged.stock_alert_subscriptions = (await db.query('DELETE FROM stock_alert_subscriptions WHERE shop_domain = $1', [shopDomain])).rowCount;
+  purged.message_usage = (await db.query('DELETE FROM message_usage WHERE shop_domain = $1', [shopDomain])).rowCount;
+  purged.merchant_settings = (await db.query('DELETE FROM merchant_settings WHERE shop_domain = $1', [shopDomain])).rowCount;
+  purged.merchants = (await db.query('DELETE FROM merchants WHERE shop_domain = $1', [shopDomain])).rowCount;
+
+  try {
+    await whatsapp.disconnect(shopDomain);
+  } catch (err) {
+    console.error('Failed to disconnect WhatsApp session during shop redact for', shopDomain, err.message);
+  }
+
+  console.log('GDPR shop redact for', shopDomain, '- purged:', JSON.stringify(purged));
+}
+
 async function handleReply(shopDomain, phone, text) {
   try {
     if (phone.startsWith('POLL_VOTE_')) {
@@ -408,23 +501,7 @@ router.post('/customers/data_request', express.raw({ type: '*/*' }), async (req,
       ? req.body
       : Buffer.from(JSON.stringify(req.body))
 
-    const hmac = req.headers['x-shopify-hmac-sha256']
-    const secret = process.env.SHOPIFY_WEBHOOK_SECRET
-
-    if (!hmac || !secret) {
-      return res.status(401).json({ error: 'Unauthorized' })
-    }
-
-    const digest = crypto
-      .createHmac('sha256', secret)
-      .update(rawBody)
-      .digest('base64')
-
-    const digestBuffer = Buffer.from(digest)
-    const hmacBuffer = Buffer.from(hmac)
-
-    if (digestBuffer.length !== hmacBuffer.length ||
-        !crypto.timingSafeEqual(digestBuffer, hmacBuffer)) {
+    if (!verifyShopifyHmac(rawBody, req.headers['x-shopify-hmac-sha256'])) {
       console.log('HMAC verification failed')
       return res.status(401).json({ error: 'Unauthorized' })
     }
@@ -433,27 +510,7 @@ router.post('/customers/data_request', express.raw({ type: '*/*' }), async (req,
     res.status(200).send('ok')
 
     // Process after response
-    const payload = JSON.parse(rawBody.toString())
-    const shopDomain = payload.shop_domain
-    const customerPhone = payload.customer?.phone
-
-    if (!shopDomain || !customerPhone) {
-      console.error('GDPR webhook received with missing shop_domain or customer phone - skipping')
-      return
-    }
-
-    const [confirmationsResult, shippingResult, abandonedResult] = await Promise.all([
-      db.query('SELECT COUNT(*) AS count FROM confirmations WHERE shop_domain = $1 AND customer_phone = $2', [shopDomain, customerPhone]),
-      db.query('SELECT COUNT(*) AS count FROM shipping_notifications WHERE shop_domain = $1 AND customer_phone = $2', [shopDomain, customerPhone]),
-      db.query('SELECT COUNT(*) AS count FROM abandoned_checkouts WHERE shop_domain = $1 AND customer_phone = $2', [shopDomain, customerPhone]),
-    ])
-
-    console.log('GDPR data request for shop', shopDomain, 'customer', customerPhone, '- found:', JSON.stringify({
-      confirmations: parseInt(confirmationsResult.rows[0].count, 10),
-      shipping: parseInt(shippingResult.rows[0].count, 10),
-      abandoned: parseInt(abandonedResult.rows[0].count, 10)
-    }))
-
+    await processDataRequest(JSON.parse(rawBody.toString()))
   } catch (err) {
     console.error('Failed to handle customers/data_request webhook:', err)
   }
@@ -466,23 +523,7 @@ router.post('/customers/redact', express.raw({ type: '*/*' }), async (req, res) 
       ? req.body
       : Buffer.from(JSON.stringify(req.body))
 
-    const hmac = req.headers['x-shopify-hmac-sha256']
-    const secret = process.env.SHOPIFY_WEBHOOK_SECRET
-
-    if (!hmac || !secret) {
-      return res.status(401).json({ error: 'Unauthorized' })
-    }
-
-    const digest = crypto
-      .createHmac('sha256', secret)
-      .update(rawBody)
-      .digest('base64')
-
-    const digestBuffer = Buffer.from(digest)
-    const hmacBuffer = Buffer.from(hmac)
-
-    if (digestBuffer.length !== hmacBuffer.length ||
-        !crypto.timingSafeEqual(digestBuffer, hmacBuffer)) {
+    if (!verifyShopifyHmac(rawBody, req.headers['x-shopify-hmac-sha256'])) {
       console.log('HMAC verification failed')
       return res.status(401).json({ error: 'Unauthorized' })
     }
@@ -491,27 +532,7 @@ router.post('/customers/redact', express.raw({ type: '*/*' }), async (req, res) 
     res.status(200).send('ok')
 
     // Process after response
-    const payload = JSON.parse(rawBody.toString())
-    const shopDomain = payload.shop_domain
-    const customerPhone = payload.customer?.phone
-
-    if (!shopDomain || !customerPhone) {
-      console.error('GDPR webhook received with missing shop_domain or customer phone - skipping')
-      return
-    }
-
-    const [confirmationsResult, shippingResult, abandonedResult] = await Promise.all([
-      db.query('DELETE FROM confirmations WHERE shop_domain = $1 AND customer_phone = $2', [shopDomain, customerPhone]),
-      db.query('DELETE FROM shipping_notifications WHERE shop_domain = $1 AND customer_phone = $2', [shopDomain, customerPhone]),
-      db.query('DELETE FROM abandoned_checkouts WHERE shop_domain = $1 AND customer_phone = $2', [shopDomain, customerPhone]),
-    ])
-
-    console.log('GDPR customer redact for shop', shopDomain, 'customer', customerPhone, '- deleted:', JSON.stringify({
-      confirmations: confirmationsResult.rowCount,
-      shipping: shippingResult.rowCount,
-      abandoned: abandonedResult.rowCount
-    }))
-
+    await processCustomersRedact(JSON.parse(rawBody.toString()))
   } catch (err) {
     console.error('Failed to handle customers/redact webhook:', err)
   }
@@ -524,23 +545,7 @@ router.post('/shop/redact', express.raw({ type: '*/*' }), async (req, res) => {
       ? req.body
       : Buffer.from(JSON.stringify(req.body))
 
-    const hmac = req.headers['x-shopify-hmac-sha256']
-    const secret = process.env.SHOPIFY_WEBHOOK_SECRET
-
-    if (!hmac || !secret) {
-      return res.status(401).json({ error: 'Unauthorized' })
-    }
-
-    const digest = crypto
-      .createHmac('sha256', secret)
-      .update(rawBody)
-      .digest('base64')
-
-    const digestBuffer = Buffer.from(digest)
-    const hmacBuffer = Buffer.from(hmac)
-
-    if (digestBuffer.length !== hmacBuffer.length ||
-        !crypto.timingSafeEqual(digestBuffer, hmacBuffer)) {
+    if (!verifyShopifyHmac(rawBody, req.headers['x-shopify-hmac-sha256'])) {
       console.log('HMAC verification failed')
       return res.status(401).json({ error: 'Unauthorized' })
     }
@@ -549,35 +554,46 @@ router.post('/shop/redact', express.raw({ type: '*/*' }), async (req, res) => {
     res.status(200).send('ok')
 
     // Process after response
-    const payload = JSON.parse(rawBody.toString())
-    const shopDomain = payload.shop_domain
-
-    if (!shopDomain) {
-      console.error('shop/redact received with missing shop_domain - skipping')
-      return
-    }
-
-    const purged = {}
-
-    purged.confirmations = (await db.query('DELETE FROM confirmations WHERE shop_domain = $1', [shopDomain])).rowCount
-    purged.shipping_notifications = (await db.query('DELETE FROM shipping_notifications WHERE shop_domain = $1', [shopDomain])).rowCount
-    purged.abandoned_checkouts = (await db.query('DELETE FROM abandoned_checkouts WHERE shop_domain = $1', [shopDomain])).rowCount
-    purged.broadcast_campaigns = (await db.query('DELETE FROM broadcast_campaigns WHERE shop_domain = $1', [shopDomain])).rowCount
-    purged.stock_alert_subscriptions = (await db.query('DELETE FROM stock_alert_subscriptions WHERE shop_domain = $1', [shopDomain])).rowCount
-    purged.message_usage = (await db.query('DELETE FROM message_usage WHERE shop_domain = $1', [shopDomain])).rowCount
-    purged.merchant_settings = (await db.query('DELETE FROM merchant_settings WHERE shop_domain = $1', [shopDomain])).rowCount
-    purged.merchants = (await db.query('DELETE FROM merchants WHERE shop_domain = $1', [shopDomain])).rowCount
-
-    try {
-      await whatsapp.disconnect(shopDomain)
-    } catch (err) {
-      console.error('Failed to disconnect WhatsApp session during shop redact for', shopDomain, err.message)
-    }
-
-    console.log('GDPR shop redact for', shopDomain, '- purged:', JSON.stringify(purged))
-
+    await processShopRedact(JSON.parse(rawBody.toString()))
   } catch (err) {
     console.error('Failed to handle shop/redact webhook:', err)
+  }
+})
+
+// Shopify's compliance_topics config (shopify.app.toml) sends all three GDPR
+// topics to this single URI, routed by the X-Shopify-Topic header. The
+// per-topic routes above stay in place too, since Shopify's automated
+// compliance checker has been reported to probe those specific paths.
+router.post('/compliance', express.raw({ type: '*/*' }), async (req, res) => {
+  try {
+    // req.body must be a Buffer here
+    const rawBody = Buffer.isBuffer(req.body)
+      ? req.body
+      : Buffer.from(JSON.stringify(req.body))
+
+    if (!verifyShopifyHmac(rawBody, req.headers['x-shopify-hmac-sha256'])) {
+      console.log('HMAC verification failed')
+      return res.status(401).json({ error: 'Unauthorized' })
+    }
+
+    // Respond immediately
+    res.status(200).send('ok')
+
+    // Process after response
+    const topic = req.headers['x-shopify-topic']
+    const payload = JSON.parse(rawBody.toString())
+
+    if (topic === 'customers/data_request') {
+      await processDataRequest(payload)
+    } else if (topic === 'customers/redact') {
+      await processCustomersRedact(payload)
+    } else if (topic === 'shop/redact') {
+      await processShopRedact(payload)
+    } else {
+      console.error('Unrecognized compliance topic:', topic)
+    }
+  } catch (err) {
+    console.error('Failed to handle compliance webhook:', err)
   }
 })
 
