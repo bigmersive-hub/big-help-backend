@@ -8,7 +8,7 @@
   },
   "dependencies": {
     "@whiskeysockets/baileys": "^6.7.9",
-    "@wppconnect-team/wppconnect": "latest",
+    "@wppconnect-team/wppconnect": "2.3.6",
     "axios": "^1.6.2",
     "bull": "^4.12.2",
     "cookie-parser": "^1.4.7",
