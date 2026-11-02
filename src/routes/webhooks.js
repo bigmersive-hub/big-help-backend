@@ -207,16 +207,31 @@ async function handleReply(shopDomain, phone, text) {
   }
 }
 
+// Each session is a full Chromium process; launching them all at once exhausts
+// memory on the VPS, so restores are staggered.
+const SESSION_RESTORE_STAGGER_MS = 15000;
+
 async function startAllSessions() {
   try {
     const result = await db.query(
       `SELECT shop_domain FROM merchant_settings WHERE whatsapp_connected = true`
     );
+    console.log('Restoring', result.rows.length, 'WhatsApp session(s)');
+
     for (const row of result.rows) {
       const shopDomain = row.shop_domain;
       whatsapp
         .startSession(shopDomain, (phone, text) => handleReply(shopDomain, phone, text))
+        .then(() => {
+          if (whatsapp.getStatus(shopDomain).connected) {
+            console.log('Session restored for', shopDomain);
+          } else {
+            console.error('Session restore did not connect for', shopDomain, '- merchant will see a QR');
+          }
+        })
         .catch((err) => console.error('Failed to start session for', shopDomain, err));
+
+      await new Promise((resolve) => setTimeout(resolve, SESSION_RESTORE_STAGGER_MS));
     }
   } catch (err) {
     console.error('Failed to start all sessions:', err);

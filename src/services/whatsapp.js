@@ -357,16 +357,6 @@ async function disconnect(shopDomain) {
   if (fs.existsSync(tokenDir)) fs.rmSync(tokenDir, { recursive: true, force: true });
 }
 
-async function restoreAllSessions(db, handleReply) {
-  const { rows } = await db.query(
-    'SELECT shop_domain FROM merchant_settings WHERE whatsapp_connected = true'
-  );
-  console.log('Restoring', rows.length, 'WhatsApp sessions');
-  for (const row of rows) {
-    startSession(row.shop_domain, (phone, text) => handleReply(row.shop_domain, phone, text));
-  }
-}
-
 function getPollMessages() {
   return pollTracking;
 }
@@ -401,7 +391,6 @@ module.exports = {
   sendVoiceNote,
   sendConfirmationPoll,
   disconnect,
-  restoreAllSessions,
   getPollMessages,
   closeAllSessions
 };
