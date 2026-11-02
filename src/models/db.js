@@ -218,6 +218,19 @@ Koi sawal ho tou humein message karein! 💬'`);
   `);
 
   await query(`CREATE INDEX IF NOT EXISTS idx_usage_shop_date ON message_usage(shop_domain, sent_at)`);
+
+  await query(`
+    CREATE TABLE IF NOT EXISTS poll_tracking (
+      message_id VARCHAR(255) PRIMARY KEY,
+      shop_domain VARCHAR(255) NOT NULL,
+      order_id VARCHAR(255) NOT NULL,
+      phone VARCHAR(50),
+      sent_at TIMESTAMP DEFAULT NOW(),
+      resolved BOOLEAN DEFAULT false
+    )
+  `);
+  await query(`CREATE INDEX IF NOT EXISTS idx_poll_tracking_shop ON poll_tracking(shop_domain)`);
+  await query(`ALTER TABLE poll_tracking ADD COLUMN IF NOT EXISTS nudged_at TIMESTAMP`);
 }
 
 async function recordMessageUsage(shopDomain, messageType) {

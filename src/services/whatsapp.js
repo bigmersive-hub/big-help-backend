@@ -10,7 +10,66 @@ const onMessageCallbacks = new Map(); // shopDomain -> callback fn
 const startingSessions = new Set();
 const pollTracking = new Map(); // messageId -> { shopDomain, orderId, phone, sentAt, resolved }
 
+// The Map is a hot cache; poll_tracking in Postgres is the source of truth so
+// votes on polls sent before a restart are not dropped.
+async function trackPoll(messageId, data) {
+  pollTracking.set(messageId, data);
+  try {
+    await db.query(
+      `INSERT INTO poll_tracking (message_id, shop_domain, order_id, phone, resolved)
+       VALUES ($1, $2, $3, $4, false)
+       ON CONFLICT (message_id) DO NOTHING`,
+      [messageId, data.shopDomain, String(data.orderId), data.phone || null]
+    );
+  } catch (err) {
+    console.error('Failed to persist poll tracking for', messageId, ':', err.message);
+  }
+}
+
+async function lookupPoll(messageId) {
+  const cached = pollTracking.get(messageId);
+  if (cached) return cached;
+  try {
+    const { rows } = await db.query(
+      'SELECT shop_domain, order_id, phone, sent_at, resolved FROM poll_tracking WHERE message_id = $1',
+      [messageId]
+    );
+    if (!rows.length) return null;
+    const r = rows[0];
+    const rec = {
+      shopDomain: r.shop_domain,
+      orderId: r.order_id,
+      phone: r.phone,
+      sentAt: new Date(r.sent_at).getTime(),
+      resolved: r.resolved,
+    };
+    pollTracking.set(messageId, rec);
+    console.log('Poll rehydrated from DB for order', rec.orderId);
+    return rec;
+  } catch (err) {
+    console.error('Failed to look up poll', messageId, ':', err.message);
+    return null;
+  }
+}
+
+async function markPollResolved(messageId) {
+  try {
+    await db.query('UPDATE poll_tracking SET resolved = true WHERE message_id = $1', [messageId]);
+  } catch (err) {
+    console.error('Failed to mark poll resolved', messageId, ':', err.message);
+  }
+}
+
 if (!fs.existsSync(SESSIONS_DIR)) fs.mkdirSync(SESSIONS_DIR, { recursive: true });
+
+setInterval(async () => {
+  try {
+    const res = await db.query(`DELETE FROM poll_tracking WHERE sent_at < NOW() - INTERVAL '7 days'`);
+    if (res.rowCount) console.log('Cleaned up', res.rowCount, 'old poll_tracking rows');
+  } catch (err) {
+    console.error('poll_tracking cleanup failed:', err.message);
+  }
+}, 24 * 60 * 60 * 1000);
 
 function clearStaleLocks(shopDomain) {
   const os = require('os');
@@ -181,12 +240,13 @@ async function startSession(shopDomain, onMessage) {
 
     client.onPollResponse(async (poll) => {
       const messageId = poll.msgId?._serialized || poll.msgId;
-      const tracked = pollTracking.get(messageId);
+      const tracked = await lookupPoll(messageId);
       if (!tracked) {
         console.log('Poll vote received for untracked poll:', messageId);
         return;
       }
       tracked.resolved = true;
+      await markPollResolved(messageId);
       const validOptions = (poll.selectedOptions || []).filter(opt => opt != null);
       const selected = validOptions[0];
       if (!selected) return;
@@ -274,7 +334,7 @@ async function sendConfirmationPoll(shopDomain, phone, orderId, questionText) {
   );
 
   const messageId = result.id || result._serialized;
-  pollTracking.set(messageId, {
+  await trackPoll(messageId, {
     shopDomain,
     orderId,
     phone,

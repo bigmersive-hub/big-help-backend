@@ -72,25 +72,53 @@ function startPollFallbackCron() {
   setInterval(async () => {
     try {
       const whatsapp = require('./src/services/whatsapp');
-      const pollMessages = whatsapp.getPollMessages();
-      const now = Date.now();
-      const TEN_MINUTES = 10 * 60 * 1000;
 
-      for (const [messageId, poll] of pollMessages.entries()) {
-        if (poll.resolved) {
-          pollMessages.delete(messageId); // cleanup resolved polls
+      // Postgres is the source of truth so polls sent before a restart still
+      // get their reminder. The 24h floor stops a long outage from nudging
+      // customers whose orders are already stale.
+      const { rows } = await db.query(
+        `SELECT p.message_id, p.shop_domain, p.order_id, p.phone, p.sent_at
+         FROM poll_tracking p
+         JOIN merchant_settings m ON m.shop_domain = p.shop_domain
+         WHERE p.resolved = false
+           AND p.nudged_at IS NULL
+           AND m.whatsapp_connected = true
+           AND p.sent_at < NOW() - INTERVAL '10 minutes'
+           AND p.sent_at > NOW() - INTERVAL '24 hours'
+         LIMIT 100`
+      );
+
+      for (const row of rows) {
+        if (!whatsapp.getStatus(row.shop_domain).connected) {
           continue;
         }
 
-        if (now - poll.sentAt > TEN_MINUTES) {
-          try {
-            const nudgeText = "Didn't catch your tap on the poll above — please reply *YES* to confirm or *NO* to cancel your order 🙏";
-            await whatsapp.sendMessage(poll.shopDomain, poll.phone, nudgeText);
-            console.log('Sent fallback nudge for order', poll.orderId, 'to', poll.phone);
-          } catch (err) {
-            console.error('Failed to send fallback nudge:', err.message);
-          }
-          pollMessages.delete(messageId); // only nudge once
+        try {
+          const nudgeText = "Didn't catch your tap on the poll above — please reply *YES* to confirm or *NO* to cancel your order 🙏";
+          await whatsapp.sendMessage(row.shop_domain, row.phone, nudgeText);
+          console.log('Sent fallback nudge for order', row.order_id, 'to', row.phone);
+        } catch (err) {
+          console.error('Failed to send fallback nudge for order', row.order_id, ':', err.message);
+        }
+
+        // Set even when the send failed, so a broken nudge is not retried forever.
+        try {
+          await db.query(
+            `UPDATE poll_tracking SET nudged_at = NOW() WHERE message_id = $1`,
+            [row.message_id]
+          );
+        } catch (err) {
+          console.error('Failed to mark poll nudged', row.message_id, ':', err.message);
+        }
+      }
+
+      // The in-memory map is only a cache now; prune it so it does not grow unbounded.
+      const pollMessages = whatsapp.getPollMessages();
+      const ONE_DAY = 24 * 60 * 60 * 1000;
+      const now = Date.now();
+      for (const [messageId, poll] of pollMessages.entries()) {
+        if (poll.resolved || now - poll.sentAt > ONE_DAY) {
+          pollMessages.delete(messageId);
         }
       }
     } catch (err) {
