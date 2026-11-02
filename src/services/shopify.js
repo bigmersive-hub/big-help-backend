@@ -1,25 +1,64 @@
 const axios = require('axios');
+const db = require('../models/db');
 
 const API_VERSION = '2024-01';
 
+function putOrderTags(shopDomain, orderId, tag, accessToken) {
+  return axios.put(
+    `https://${shopDomain}/admin/api/${API_VERSION}/orders/${orderId}.json`,
+    { order: { id: Number(orderId), tags: tag } },
+    {
+      headers: {
+        'X-Shopify-Access-Token': accessToken,
+        'Content-Type': 'application/json',
+      },
+    }
+  );
+}
+
+// Background jobs can hold a token the frontend has since replaced in
+// merchants.access_token, so a 401 gets one retry with the current DB token.
 async function tagOrder(shopDomain, orderId, tag, accessToken) {
   try {
-    await axios.put(
-      `https://${shopDomain}/admin/api/${API_VERSION}/orders/${orderId}.json`,
-      { order: { id: Number(orderId), tags: tag } },
-      {
-        headers: {
-          'X-Shopify-Access-Token': accessToken,
-          'Content-Type': 'application/json',
-        },
-      }
-    );
+    await putOrderTags(shopDomain, orderId, tag, accessToken);
     console.log(`Tagged order ${orderId} on ${shopDomain} with "${tag}"`);
+    return;
   } catch (err) {
-    console.error(
-      `Failed to tag order ${orderId} on ${shopDomain}:`,
-      err.response ? err.response.data : err.message
+    if (err.response?.status !== 401) {
+      console.error(
+        `Failed to tag order ${orderId} on ${shopDomain}:`,
+        err.response ? err.response.data : err.message
+      );
+      return;
+    }
+  }
+
+  try {
+    const { rows } = await db.query(
+      'SELECT access_token FROM merchants WHERE shop_domain = $1',
+      [shopDomain]
     );
+    const freshToken = rows[0]?.access_token;
+
+    if (!freshToken) {
+      console.error(`Failed to tag order ${orderId} on ${shopDomain}: got 401 and no access token found in merchants table`);
+      return;
+    }
+
+    await putOrderTags(shopDomain, orderId, tag, freshToken);
+    console.log(`Tagged order ${orderId} on ${shopDomain} with "${tag}" after retrying with refreshed access token`);
+  } catch (err) {
+    if (err.response?.status === 401) {
+      console.error(
+        `Failed to tag order ${orderId} on ${shopDomain}: both the original and refreshed access tokens were rejected:`,
+        err.response.data
+      );
+    } else {
+      console.error(
+        `Failed to tag order ${orderId} on ${shopDomain} during token-refresh retry:`,
+        err.response ? err.response.data : err.message
+      );
+    }
   }
 }
 
